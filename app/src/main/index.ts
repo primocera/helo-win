@@ -736,7 +736,7 @@ function startDrag() {
 let dragTrail: { x: number; y: number; t: number }[] = [];
 const THROW_WINDOW_MS = 110;
 /** Held still this long before letting go: put down, not thrown. */
-const STILL_MS = 160;
+const STILL_MS = 450;
 /** Let go faster than this (px/s) and the island is thrown. */
 const THROW_SPEED = 550;
 let flyTimer: NodeJS.Timeout | null = null;
@@ -797,11 +797,16 @@ function landIsland() {
   placeIsland();
 }
 
-function endDrag() {
+function endDrag(fling?: { vx: number; vy: number }) {
   if (!dragTimer) return;
   clearInterval(dragTimer);
   dragTimer = null;
-  const { vx, vy } = throwSpeed();
+  // The page measures the speed from its own pointer events, at the moment of letting go; the cursor trail here is
+  // only a fallback (the release can reach the main process late).
+  // Both measures can come out low: the page stops getting moves once the window follows the pointer, and here the
+  // release can arrive late. The faster of the two is the throw.
+  const here = throwSpeed();
+  const { vx, vy } = fling && Math.hypot(fling.vx, fling.vy) > Math.hypot(here.vx, here.vy) ? fling : here;
   if (!app.isPackaged) log(`drag end: ${Math.round(Math.hypot(vx, vy))} px/s from ${dragTrail.length} points`);
   if (dragSpot && Math.hypot(vx, vy) > THROW_SPEED) {
     flyIsland(vx, vy);
@@ -1810,7 +1815,11 @@ function registerIpc() {
     hoverOn = v === true;
     if (island && !island.isDestroyed() && !smokeDir) island.setIgnoreMouseEvents(!hoverOn, { forward: true });
   });
-  on('island:drag', isIsland, (_e, v) => (v === true ? startDrag() : endDrag()));
+  on('island:drag', isIsland, (_e, v, fling) => {
+    if (v === true) return startDrag();
+    const f = fling as { vx?: unknown; vy?: unknown } | null;
+    endDrag(f && typeof f.vx === 'number' && typeof f.vy === 'number' ? { vx: f.vx, vy: f.vy } : undefined);
+  });
   on('island:lock', isIsland, (_e, v) => {
     endDrag();
     saveDisplay({ locked: v === true });

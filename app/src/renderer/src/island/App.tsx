@@ -61,6 +61,7 @@ export function App() {
   const [tab, setTab] = useState<PanelTab>('media');
   const [smoke, setSmoke] = useState<(SmokeView & { backdrop?: boolean }) | null>(null);
   const grabTimer = useRef<number | null>(null);
+  const trail = useRef<{ x: number; y: number; t: number }[]>([]);
   const [look, setLook] = useState({ x: 0, y: 0 });
   const [lastActivity, setLastActivity] = useState(() => Date.now());
   const [fileOver, setFileOver] = useState(false);
@@ -247,6 +248,12 @@ export function App() {
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const p = press.current;
+    if (p) {
+      // Where the pointer has been lately, to tell how fast it was going when it lets go.
+      const t = e.timeStamp;
+      trail.current.push({ x: e.screenX, y: e.screenY, t });
+      while (trail.current.length > 2 && t - trail.current[0].t > 250) trail.current.shift();
+    }
     if (!p || p.dragging || Math.hypot(e.screenX - p.x, e.screenY - p.y) < DRAG_START) return;
     p.dragging = true;
     setDragging(true);
@@ -256,13 +263,15 @@ export function App() {
     window.helo.hover(true);
     window.helo.drag(true);
   };
-  const onPointerEnd = () => {
+  const onPointerEnd = (e?: PointerEvent<HTMLDivElement>) => {
     const p = press.current;
     press.current = null;
+    const fling = flingSpeed(trail.current, e?.timeStamp ?? performance.now());
+    trail.current = [];
     if (!p?.dragging) return;
     draggedAt.current = Date.now();
     setDragging(false);
-    window.helo.drag(false);
+    window.helo.drag(false, fling);
   };
   const dragHandlers = { onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd, onLostPointerCapture: onPointerEnd };
 
@@ -395,6 +404,19 @@ export function App() {
       )}
     </div>
   );
+}
+
+/**
+ * How fast the pointer was moving when it let go (px/s), from its last 100 ms of moves. Held still for a moment
+ * before letting go: 0, so the island is put down, not thrown.
+ */
+function flingSpeed(trail: { x: number; y: number; t: number }[], at: number): { vx: number; vy: number } {
+  const b = trail[trail.length - 1];
+  if (!b || at - b.t > 120) return { vx: 0, vy: 0 };
+  let a = b;
+  for (let i = trail.length - 2; i >= 0 && b.t - trail[i].t <= 100; i--) a = trail[i];
+  const dt = Math.max(16, b.t - a.t) / 1000;
+  return { vx: (b.x - a.x) / dt, vy: (b.y - a.y) / dt };
 }
 
 function FaceSheet() {

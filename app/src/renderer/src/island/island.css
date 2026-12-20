@@ -668,3 +668,17 @@ input[type="range"]:disabled::-webkit-slider-runnable-track { background: linear
   box-shadow: 0 1px 3px rgba(170, 195, 240, 0.35);
   pointer-events: none;
 }
+
+/* Thrown: Blink flies as a round black ball with a faint rim and a pink glow, like the line flick demo on the site,
+   then lands back as the island or the line. */
+.stage.flying .blink {
+  width: 44px;
+  height: 44px;
+  right: calc(50% - 22px) !important;
+  top: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 0 18px rgba(255, 143, 180, 0.4);
+  transition: none;
+}
+.stage.flying .blink::before, .stage.flying .blink::after { display: none; }
+.stage.edge-bottom.flying .blink { top: auto; bottom: 0; border-radius: 50%; }

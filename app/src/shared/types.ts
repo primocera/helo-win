@@ -529,7 +529,8 @@ export interface HeloApi {
   ready(): void;
   hover(on: boolean): void;
   /** The island follows the pointer from now on (true) or stays where it is (false). */
-  drag(on: boolean): void;
+  /** Dragging the island starts or ends; at the end, how fast the pointer was moving (px/s), measured in the page. */
+  drag(on: boolean, fling?: { vx: number; vy: number }): void;
   /** Locks or unlocks the island's position. */
   setLocked(on: boolean): void;
   panel(open: boolean): void;
