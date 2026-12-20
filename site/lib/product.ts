@@ -60,6 +60,7 @@ export const utilities: Feature[] = [
   { title: "See the change first", text: "Edit and Write cards show the file, with removed lines in red and added ones in green.", shipped: true },
   { title: "Know when it's done", text: "A banner names the project, how long it worked and the lines changed. A long answer opens out of the line to read.", shipped: true },
   { title: "Throw the line", text: "Flick the line and it flies across as Blink, then sticks to the top or bottom of your screen.", shipped: true },
+  { title: "Festive update", text: "From 1 December to 6 January, snow settles on the taskbar and the window in front, and Blink's bulldozer clears it every evening.", shipped: true },
   { title: "Two usage rings", text: "Your Claude 5-hour and weekly limits, and Codex's, in the Agents tab.", shipped: true },
   { title: "Four agents", text: "Claude Code and Codex ask in the island; Gemini CLI and Cursor show working and finished.", shipped: true },
   { title: "Claude on the web", text: "Blink thinks while Claude or ChatGPT answers in Chrome or Edge, and a banner says when it's done.", shipped: true },

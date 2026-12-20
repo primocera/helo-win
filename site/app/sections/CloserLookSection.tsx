@@ -20,9 +20,13 @@
 // - Throw the line: flyIsland in app/src/main/index.ts (top or bottom only); state.flying shows Blink alone (App.tsx);
 //   the line turns pink half a second after it settles (@keyframes line-pink in island.css).
 // - Answers from the line: eventBanner (answer, over 120 characters) in app/src/main/format.ts; AnswerView in Views.tsx.
-import { useEffect, useState, type ReactNode } from "react";
+// - Festive update: isFestiveSeason (1 December to 6 January) and windowLedge in app/src/main/festive.ts; the overlay in
+//   app/src/renderer/src/festive/main.ts (snow on the taskbar, the window in front and the island, snowmen, the yeti,
+//   the bulldozer shaking the snow off, frost wiped by the pointer, the sleigh); the Winter tab in Panel.tsx. The video
+//   is recorded from public/festive-test.html?film, the prototype the overlay is ported from.
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Desktop } from "./IslandMocks";
-import { MockAgents, MockAnswer, MockCalendar, MockGlance, MockHud, MockLyricLine, MockMap, MockMusic, MockResting, MockThrow } from "./CloserLookMocks";
+import { MockAgents, MockAnswer, MockCalendar, MockFestive, MockGlance, MockHud, MockLyricLine, MockMap, MockMusic, MockResting, MockThrow } from "./CloserLookMocks";
 import shared from "./shared.module.css";
 import styles from "./CloserLookSection.module.css";
 
@@ -89,6 +93,12 @@ const ITEMS: Item[] = [
     picture: "The line grown into a small window: Finished in helo-win, 2 minutes 14 seconds, and the agent's answer below it.",
     mock: <MockAnswer />,
   },
+  {
+    id: "festive",
+    title: "Festive update",
+    picture: "Winter on a desktop: snow settles on a window and the taskbar, a yeti smashes a snowman, Blink's bulldozer clears the snow, Blink's sleigh flies past, and the mouse wipes the frost away.",
+    mock: <MockFestive />,
+  },
 ];
 
 const RESTING = {
@@ -115,6 +125,19 @@ export default function CloserLookSection() {
   const idle = IDLE_CYCLE[tick % IDLE_CYCLE.length];
   const shown = ITEMS.find((item) => item.id === open) ?? LAYERS.find((layer) => layer.id === idle) ?? RESTING;
 
+  // The festive video plays from the start while its layer is shown, and rests otherwise (on the poster with reduced motion).
+  const sceneRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const video = sceneRef.current?.querySelector("video");
+    if (!video) return;
+    if (shown.id === "festive" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      video.currentTime = 0;
+      video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+  }, [shown.id]);
+
   return (
     <section className={styles.section} aria-labelledby="closer-title">
       <div className={styles.wrap}>
@@ -138,7 +161,7 @@ export default function CloserLookSection() {
         </ul>
 
         <Desktop className={styles.picture}>
-          <div className={styles.scene} role="img" aria-label={shown.picture}>
+          <div ref={sceneRef} className={styles.scene} role="img" aria-label={shown.picture}>
             {LAYERS.map((layer) => (
               <div key={layer.id} className={`${styles.layer} ${layer.id === shown.id ? styles.shown : ""}`}>
                 {layer.mock}

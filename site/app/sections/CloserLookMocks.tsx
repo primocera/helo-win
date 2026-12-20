@@ -401,3 +401,19 @@ export function MockAnswer({
     </Frame>
   );
 }
+
+// ---- The festive update: a recording of the festive test page ---------------------------------------------------
+
+/**
+ * Winter on the desktop, recorded from public/festive-test.html?film (the prototype the app's overlay is ported from,
+ * app/src/renderer/src/festive/main.ts). It fills the picture. The section plays it only while it is shown; with
+ * reduced motion it stays on the poster.
+ */
+export function MockFestive() {
+  return (
+    <video className={c.festive} muted loop playsInline preload="metadata" poster="/media/festive-poster.jpg" aria-hidden="true">
+      <source src="/media/festive.webm" type="video/webm" />
+      <source src="/media/festive.mp4" type="video/mp4" />
+    </video>
+  );
+}

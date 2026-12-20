@@ -56,6 +56,16 @@
   }
   .bar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   .bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* ?film: for recording the landing page's video. The desktop picture's wallpaper (shared.module.css .desktop),
+     with a window and the taskbar drawn on the canvas; no word, hint or buttons. */
+  .film body {
+    padding: 0;
+    background:
+      radial-gradient(120% 90% at 85% 110%, rgba(94, 240, 196, 0.28), transparent 60%),
+      radial-gradient(90% 80% at 10% 0%, rgba(232, 211, 176, 0.55), transparent 65%),
+      linear-gradient(160deg, #cfc8bb 0%, #9a9aa6 40%, #4a4f60 75%, #262a35 100%);
+  }
+  .film .stage, .film .bar { display: none; }
   #insets {
     position: fixed; top: 0; left: 0; visibility: hidden; pointer-events: none;
     padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
@@ -80,6 +90,14 @@
 
 <script>
 (() => {
+  // ?film plays a fixed scene for the landing page's video (?film=manual: stepped by the recorder with filmStep).
+  const FILM_ARG = new URLSearchParams(location.search).get('film');
+  const FILM = FILM_ARG !== null, MANUAL = FILM_ARG === 'manual';
+  if (FILM) {
+    document.documentElement.classList.add('film');
+    let seed = 20261201; // the same scene every time
+    Math.random = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
   const canvas = document.getElementById('c');
   const ctx = canvas.getContext('2d');
   const bar = document.querySelector('.bar');
@@ -93,11 +111,16 @@
 
   // ---- sizes -------------------------------------------------------------------------------------
   const COL = 3;                       // snow piles are columns this wide
-  const ISL_W = 126, ISL_H = 34;       // the Helo island at the top
+  const ISL_K = FILM ? 1.3 : 1;
+  const ISL_W = Math.round(126 * ISL_K), ISL_H = Math.round(34 * ISL_K); // the Helo island at the top
+  const ACC = FILM ? 3 : 1;            // the film's snow settles faster, so a short clip shows it build up
+  const TASKBAR = 34;
+  const FILM_GROUND = 7.2, FILM_LEDGE = 8.6, FILM_CAP = 6.7; // the film starts as it ends, so it loops
   let W = 0, H = 0, dpr = 1, S = 1, groundY = 0, inset = { t: 0, r: 0, b: 0, l: 0 };
   let gh = new Float32Array(0);        // snow on the ground ledge, per column
   const capN = Math.round(ISL_W / COL);
-  const cap = new Float32Array(capN).fill(4); // snow on the island
+  const cap = new Float32Array(capN).fill(FILM ? FILM_CAP : 4); // snow on the island
+  let ledge = null, lh = new Float32Array(0); // film only: the top edge of a window, and the snow on it
   const isl = { x0: 0, x1: 0, y: 0, cx: 0 };
   const minY = () => inset.t;
 
@@ -108,17 +131,24 @@
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     const cs = getComputedStyle(document.getElementById('insets'));
     inset = { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
-    S = clamp(Math.min(W, H) / 400, 0.85, 1.3);
-    groundY = Math.round(bar.getBoundingClientRect().top) - 8;
+    S = FILM ? 1.4 : clamp(Math.min(W, H) / 400, 0.85, 1.3);
+    groundY = FILM ? H - TASKBAR : Math.round(bar.getBoundingClientRect().top) - 8;
     const n = Math.ceil(W / COL) + 1;
     if (n !== gh.length) {
       const old = gh; gh = new Float32Array(n);
       for (let i = 0; i < n; i++) {
         gh[i] = old.length ? old[Math.min(old.length - 1, Math.floor(i * old.length / n))]
+          : FILM ? FILM_GROUND + 0.4 * Math.sin(i * 0.11)
           : 9 + 0.8 * Math.sin(i * 0.11) + 0.5 * Math.sin(i * 0.037 + 1); // a thin, even layer, like the reference
       }
     }
-    isl.cx = W / 2; isl.x0 = isl.cx - ISL_W / 2; isl.x1 = isl.cx + ISL_W / 2; isl.y = minY() + 34;
+    isl.cx = W / 2; isl.x0 = isl.cx - ISL_W / 2; isl.x1 = isl.cx + ISL_W / 2; isl.y = minY() + (FILM ? 18 : 34);
+    if (FILM) {
+      const next = { x0: Math.round(W * 0.12), x1: Math.round(W * 0.5), y: Math.round(H * 0.44) };
+      if (!ledge || ledge.x0 !== next.x0 || ledge.x1 !== next.x1 || ledge.y !== next.y) {
+        ledge = next; lh = new Float32Array(Math.ceil((next.x1 - next.x0) / COL) + 1).fill(FILM_LEDGE);
+      }
+    }
     makeIcicles();
     if (changed) makeFrost();
   }
@@ -146,6 +176,24 @@
       const d = a[i] - a[i + 1];
       if (Math.abs(d) > slope) { const m = (Math.abs(d) - slope) * rate * Math.sign(d); a[i] -= m; a[i + 1] += m; }
     }
+  }
+
+  // Film only, as in the app (app/src/renderer/src/festive/main.ts): snow on a window's top edge.
+  function addLedge(x, amt) {
+    const i = Math.floor((x - ledge.x0) / COL), wts = [0.15, 0.2, 0.3, 0.2, 0.15];
+    for (let j = -2; j <= 2; j++) { const k = i + j; if (k >= 0 && k < lh.length) lh[k] = Math.min(9 * S, lh[k] + amt * wts[j + 2]); }
+  }
+  const ledgeAt = (x) => lh[clamp(Math.floor((x - ledge.x0) / COL), 0, lh.length - 1)] || 0;
+  function spill(heights, x0, topAt, spread, taper) {
+    for (let i = 0; i < heights.length; i++) {
+      const amt = heights[i] * (taper ? taper(i) : 1);
+      if (amt < 0.4) continue;
+      const x = x0 + (i + 0.5) * COL;
+      for (let k = 0; k < Math.min(3, Math.round(amt / 2.5) + (Math.random() < 0.5 ? 1 : 0)); k++) {
+        bits.push({ x: x + rand(-1, 1), y: topAt(x) - rand(0, amt), vx: rand(-spread, spread), vy: -rand(0, 90), r: rand(1, 2.2) });
+      }
+    }
+    heights.fill(0);
   }
 
   // ---- things in the scene -----------------------------------------------------------------------
@@ -354,15 +402,20 @@
       let landed = false;
       if (f.x > isl.x0 + 3 && f.x < isl.x1 - 3 && f.y < isl.y + ISL_H) {
         const s = islandTop(f.x) - capAt(f.x);
-        if (f.y >= s && py < s + 8) { addCap(f.x, f.r * 0.9); landed = true; }
+        if (f.y >= s && py < s + 8) { addCap(f.x, f.r * 0.9 * ACC); landed = true; }
       }
-      if (!landed && f.y >= groundY - hAt(f.x)) { addGround(f.x, f.r * 0.7); landed = true; }
+      if (!landed && ledge && f.x > ledge.x0 && f.x < ledge.x1) {
+        const s = ledge.y - ledgeAt(f.x);
+        if (f.y >= s && py < s + 8) { addLedge(f.x, f.r * 1.2 * ACC); landed = true; }
+      }
+      if (!landed && f.y >= groundY - hAt(f.x)) { addGround(f.x, f.r * 0.7 * (FILM ? 2 : 1)); landed = true; }
       if (landed || f.y > H + 10) { if (snowing && flakes.length <= want) newFlake(f); else flakes.splice(k, 1); }
     }
     for (let p = 0; p < 4; p++) relax(gh, 0.45, 0.35); // settles flat
     relax(cap, 0.5, 0.3); relax(cap, 0.5, 0.3);
+    if (lh.length) { relax(lh, 0.45, 0.35); relax(lh, 0.45, 0.35); }
     let capAvg = 0; for (let i = 0; i < capN; i++) capAvg += cap[i]; capAvg /= capN;
-    mini = capAvg > 5.5 ? Math.min(1, mini + h * 1.5) : mini;
+    mini = capAvg > 5.5 && !FILM ? Math.min(1, mini + h * 1.5) : mini;
     islandJolt = Math.max(0, islandJolt - h * 3);
 
     // Loose snow, snowballs and the bits of snowmen.
@@ -406,7 +459,8 @@
     updateSleigh(h);
 
     // Ice grows when the screen is left alone, and melts when asked.
-    if (T - lastInput > 9 && iceTarget === 0 && T > noAutoIce) { iceTarget = 1; iceRate = 1 / 16; syncIce(); }
+    if (FILM) filmCues();
+    else if (T - lastInput > 9 && iceTarget === 0 && T > noAutoIce) { iceTarget = 1; iceRate = 1 / 16; syncIce(); }
     iceLevel += clamp(iceTarget - iceLevel, -iceRate * h, iceRate * h);
     if (iceTarget === 0 && iceLevel > 0.03) {
       for (let k = 0; k < 2; k++) {
@@ -425,19 +479,26 @@
   function startPlow() {
     if (plow) return;
     const dir = plowDir; plowDir = -plowDir;
-    plow = { dir, x: dir > 0 ? -70 * S : W + 70 * S, carry: 0, mh: 0, t: 0, dist: 0 };
+    plow = { dir, x: dir > 0 ? -70 * S : W + 70 * S, carry: 0, mh: 0, t: 0, dist: 0, shook: false };
     setPressed('plow', true);
   }
   function updatePlow(h) {
     const p = plow;
     if (!p) return;
     p.t += h;
-    const sp = 86 * S, dir = p.dir;
+    const sp = 86 * S * (FILM ? 1.6 : 1), dir = p.dir; // quicker in the film, to fit the clip
     const oldF = p.x + dir * 47 * S;
     p.x += dir * sp * h; p.dist += sp * h;
     const nf = p.x + dir * 47 * S;
     const i0 = Math.floor(Math.min(oldF, nf) / COL), i1 = Math.floor(Math.max(oldF, nf) / COL);
-    for (let i = i0; i <= i1; i++) if (i >= 0 && i < gh.length && gh[i] > 1.2) { p.carry += gh[i] - 1.2; gh[i] = 1.2; }
+    const keep = FILM ? 0.6 : 1.2;
+    for (let i = i0; i <= i1; i++) if (i >= 0 && i < gh.length && gh[i] > keep) { p.carry += gh[i] - keep; gh[i] = keep; }
+    // Film, as in the app: halfway across, its rumble shakes the snow off the island and the window.
+    if (FILM && !p.shook && (dir > 0 ? p.x > W / 2 : p.x < W / 2)) {
+      p.shook = true;
+      spill(cap, isl.x0, (x) => islandTop(x), 160, capTaper);
+      if (ledge) spill(lh, ledge.x0, () => ledge.y, 120);
+    }
     p.mh = Math.min(30 * S, p.carry > 0 ? 3 + Math.sqrt(p.carry * COL) * 0.55 : 0);
     const mw = 10 + p.mh * 1.7;
     p.mw = mw;
@@ -669,7 +730,7 @@
     if (s.t > s.dur) { sleigh = null; setPressed('sleigh', false); }
   }
   const sleighX = (s) => -300 * S + (s.t / s.dur) * (W + 600 * S);
-  const skyY = (x) => minY() + Math.min(H * 0.2, 170) + 20 + Math.sin(x / Math.max(W, 300) * Math.PI * 2.4) * 16 - (x / Math.max(W, 1)) * 18;
+  const skyY = (x) => minY() + Math.min(H * (FILM ? 0.26 : 0.2), 170) + 20 + Math.sin(x / Math.max(W, 300) * Math.PI * 2.4) * 16 - (x / Math.max(W, 1)) * 18;
   function drawReindeer(x, y, phase, red) {
     ctx.save(); ctx.translate(x, y); ctx.scale(S, S);
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -766,7 +827,7 @@
     ctx.save(); ctx.translate(jx, 0);
     rrect(ctx, isl.x0, isl.y, ISL_W, ISL_H, ISL_H / 2);
     ctx.fillStyle = '#000'; ctx.fill(); ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)'; ctx.lineWidth = 1; ctx.stroke();
-    drawFace(isl.cx, isl.y + ISL_H / 2, 24, islandJolt > 0.2 ? FACE_SHOCK : null);
+    drawFace(isl.cx, isl.y + ISL_H / 2, 24 * ISL_K, islandJolt > 0.2 ? FACE_SHOCK : null);
     // The snow on top of it.
     const g = ctx.createLinearGradient(0, isl.y - 12, 0, isl.y + 4);
     g.addColorStop(0, SNOW_TOP); g.addColorStop(1, SNOW_LOW);
@@ -825,11 +886,13 @@
   function draw() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
+    if (FILM) drawDesk();
     if (shakeT > 0) { const a = 6 * shakeT / 0.35; ctx.translate(rand(-a, a), rand(-a, a)); }
 
     drawFlakes(true);
     drawIce();
     drawIsland();
+    if (ledge) drawLedge();
     if (sleigh) drawSleigh(sleigh);
     for (const p of sparks) {
       const a = Math.max(0, 1 - p.age / p.life);
@@ -868,11 +931,101 @@
     // Frost over everything, rubbed away where the finger goes.
     const fa = ease((iceLevel - 0.1) / 0.9);
     if (fa > 0.01) { ctx.globalAlpha = fa; ctx.drawImage(frost, 0, 0, W, H); ctx.globalAlpha = 1; }
+    if (FILM && cursor.on > 0) drawCursor();
   }
+
+  // ---- ?film: a window and the taskbar under the snow, and a fixed scene that loops ----------------------
+  function drawDesk() {
+    // A dark window, its bottom behind the taskbar.
+    const x0 = ledge.x0, x1 = ledge.x1, y = ledge.y, w = x1 - x0;
+    ctx.save();
+    ctx.shadowColor = 'rgba(10, 12, 20, 0.35)'; ctx.shadowBlur = 30; ctx.shadowOffsetY = 10;
+    rrect(ctx, x0, y, w, groundY - y + 20, 8); ctx.fillStyle = '#1d1d22'; ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)'; ctx.lineWidth = 1; rrect(ctx, x0 + 0.5, y + 0.5, w - 1, groundY - y + 20, 8); ctx.stroke();
+    ctx.fillStyle = '#2a2a31'; ctx.fillRect(x0 + 1, y + 30, w - 2, 1);
+    // Minimise, maximise, close.
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)'; ctx.lineWidth = 1.1;
+    const cy = y + 15;
+    ctx.beginPath(); ctx.moveTo(x1 - 122, cy); ctx.lineTo(x1 - 112, cy); ctx.stroke();
+    ctx.strokeRect(x1 - 76.5, cy - 4.5, 9, 9);
+    ctx.beginPath(); ctx.moveTo(x1 - 32, cy - 5); ctx.lineTo(x1 - 22, cy + 5); ctx.moveTo(x1 - 22, cy - 5); ctx.lineTo(x1 - 32, cy + 5); ctx.stroke();
+    // Something in it: soft lines, no words.
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+    [0.5, 0.78, 0.62, 0.86, 0.4, 0.7].forEach((f, k) => { rrect(ctx, x0 + 28, y + 56 + k * 22, (w - 56) * f, 8, 4); ctx.fill(); });
+    // The taskbar, with the Windows mark and a few app icons.
+    ctx.fillStyle = 'rgba(18, 19, 24, 0.9)'; ctx.fillRect(0, groundY, W, H - groundY);
+    const ty = groundY + TASKBAR / 2;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+    for (const [dx, dy] of [[0, 0], [8, 0], [0, 8], [8, 8]]) ctx.fillRect(18 + dx, ty - 7.5 + dy, 7, 7);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    for (let k = 0; k < 4; k++) { rrect(ctx, 58 + k * 38, ty - 9, 18, 18, 4); ctx.fill(); }
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.7)'; ctx.fillRect(58 + 38 - 1, groundY + TASKBAR - 3, 20, 2);
+  }
+  function drawLedge() {
+    const n = lh.length, x0 = ledge.x0, x1 = ledge.x1, baseY = ledge.y;
+    let max = 0;
+    for (let i = 0; i < n; i++) if (lh[i] > max) max = lh[i];
+    if (max < 0.3) return;
+    const g = ctx.createLinearGradient(0, baseY - 12 * S, 0, baseY);
+    g.addColorStop(0, SNOW_TOP); g.addColorStop(0.55, '#f3f6fc'); g.addColorStop(1, '#cdd7ea');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(x0, baseY);
+    let px = x0, py = baseY - lh[0];
+    ctx.lineTo(px, py);
+    for (let i = 1; i < n; i++) {
+      const x = Math.min(x1, x0 + i * COL), y = baseY - lh[i];
+      ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
+      px = x; py = y;
+    }
+    ctx.lineTo(x1, py); ctx.lineTo(x1, baseY); ctx.closePath(); ctx.fill();
+  }
+  // The mouse wipes the frost away (in the app the overlay takes no clicks: it only follows the pointer).
+  const cursor = { x: 0, y: 0, on: 0 };
+  function drawCursor() {
+    ctx.save(); ctx.globalAlpha = cursor.on; ctx.translate(cursor.x, cursor.y); ctx.scale(1.25, 1.25);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 17); ctx.lineTo(4, 13); ctx.lineTo(7, 20); ctx.lineTo(9.5, 19); ctx.lineTo(6.5, 12); ctx.lineTo(12, 12); ctx.closePath();
+    ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.restore();
+  }
+  // The scene, in seconds. It starts frosted and ends frosted, with as much snow lying as at the start, so it loops.
+  const cues = [
+    [2.4, () => buildSnowman(W * 0.33)],
+    [2.6, () => { iceTarget = 0; iceRate = 1 / 2.2; }],
+    [4.6, startYeti],
+    [8.4, startPlow],
+    [11.0, startSleigh],
+    [22.2, () => { iceTarget = 1; iceRate = 1 / 3.4; }],
+  ];
+  let cueAt = 0;
+  // The pointer's path [time, x, y as shares of the picture]: in from the right, strokes across the middle, away.
+  const WIPE = [[0.3, 1.02, 0.7], [0.7, 0.82, 0.32], [1.05, 0.36, 0.42], [1.4, 0.7, 0.58], [1.75, 0.3, 0.7], [2.1, 0.64, 0.34], [2.5, 0.84, 0.62], [3.0, 1.04, 0.9]];
+  function filmCues() {
+    while (cueAt < cues.length && T >= cues[cueAt][0]) cues[cueAt++][1]();
+    const t = T, end = WIPE[WIPE.length - 1][0];
+    if (t < WIPE[0][0] || t > end) { cursor.on = 0; return; }
+    let k = 0;
+    while (k < WIPE.length - 2 && t > WIPE[k + 1][0]) k++;
+    const a = WIPE[k], b = WIPE[k + 1], u = (t - a[0]) / (b[0] - a[0]);
+    const x = (a[1] + (b[1] - a[1]) * u) * W, y = (a[2] + (b[2] - a[2]) * u) * H;
+    if (cursor.on > 0 && iceLevel > 0.05) wipeFrost(cursor.x, cursor.y, x, y);
+    cursor.x = x; cursor.y = y;
+    cursor.on = clamp(Math.min((t - WIPE[0][0]) / 0.2, (end - t) / 0.3), 0, 1);
+  }
+  if (FILM) { iceLevel = 1; iceTarget = 1; plowDir = -1; }
+  window.filmStep = (n) => { for (let k = 0; k < n; k++) update(1 / 30); draw(); return T; };
+  window.filmLevels = () => {
+    let g = 0, l = 0, c = 0;
+    for (const v of gh) g += v;
+    for (const v of lh) l += v;
+    for (const v of cap) c += v;
+    return { T, ground: g / gh.length, ledge: l / Math.max(1, lh.length), cap: c / cap.length, ice: iceLevel };
+  };
 
   // ---- loop -----------------------------------------------------------------------------------------------
   let last = performance.now();
   function frame(now) {
+    if (MANUAL) return;
     const dt = Math.min(1 / 30, Math.max(0, (now - last) / 1000));
     last = now;
     update(dt);
