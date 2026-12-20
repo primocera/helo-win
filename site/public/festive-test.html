@@ -97,7 +97,7 @@
   let W = 0, H = 0, dpr = 1, S = 1, groundY = 0, inset = { t: 0, r: 0, b: 0, l: 0 };
   let gh = new Float32Array(0);        // snow on the ground ledge, per column
   const capN = Math.round(ISL_W / COL);
-  const cap = new Float32Array(capN).fill(5); // snow on the island
+  const cap = new Float32Array(capN).fill(4); // snow on the island
   const isl = { x0: 0, x1: 0, y: 0, cx: 0 };
   const minY = () => inset.t;
 
@@ -115,7 +115,7 @@
       const old = gh; gh = new Float32Array(n);
       for (let i = 0; i < n; i++) {
         gh[i] = old.length ? old[Math.min(old.length - 1, Math.floor(i * old.length / n))]
-          : 13 + 5 * Math.sin(i * 0.21) + 3 * Math.sin(i * 0.067 + 1);
+          : 9 + 0.8 * Math.sin(i * 0.11) + 0.5 * Math.sin(i * 0.037 + 1); // a thin, even layer, like the reference
       }
     }
     isl.cx = W / 2; isl.x0 = isl.cx - ISL_W / 2; isl.x1 = isl.cx + ISL_W / 2; isl.y = minY() + 34;
@@ -127,7 +127,7 @@
   const surf = (x) => groundY - hAt(x) * 0.6; // where things standing in the snow rest
   function addGround(x, amt) {
     const i = Math.floor(x / COL), wts = [0.1, 0.2, 0.4, 0.2, 0.1];
-    for (let j = -2; j <= 2; j++) { const k = i + j; if (k >= 0 && k < gh.length) gh[k] = Math.min(42 * S, gh[k] + amt * wts[j + 2]); }
+    for (let j = -2; j <= 2; j++) { const k = i + j; if (k >= 0 && k < gh.length) gh[k] = Math.min(18 * S, gh[k] + amt * wts[j + 2]); }
   }
   function islandTop(x) {
     const u = x - isl.x0, r = ISL_H / 2;
@@ -139,7 +139,7 @@
   const capAt = (x) => { const i = clamp(Math.floor((x - isl.x0) / COL), 0, capN - 1); return cap[i] * capTaper(i); };
   function addCap(x, amt) {
     const i = Math.floor((x - isl.x0) / COL);
-    for (let j = -1; j <= 1; j++) { const k = i + j; if (k >= 0 && k < capN) cap[k] = Math.min(11, cap[k] + amt * (j ? 0.25 : 0.5)); }
+    for (let j = -1; j <= 1; j++) { const k = i + j; if (k >= 0 && k < capN) cap[k] = Math.min(7, cap[k] + amt * (j ? 0.25 : 0.5)); }
   }
   function relax(a, slope, rate) {
     for (let i = 0; i < a.length - 1; i++) {
@@ -152,13 +152,13 @@
   const flakes = [], bits = [], balls = [], debris = [], puffs = [], sparks = [], drips = [], snowmen = [];
   let snowing = true, plow = null, plowDir = 1, yeti = null, sleigh = null, shakeT = 0, mini = 0;
   let T = 0, lastInput = 0;
-  const flakeTarget = () => Math.round(Math.min(230, Math.max(90, W * H / 2600)));
+  const flakeTarget = () => Math.round(Math.min(200, Math.max(80, W * H / 3000)));
   function newFlake(f, anywhere) {
     f = f || {};
-    f.r = 0.7 + Math.random() ** 2 * 2.4;
+    f.r = 0.6 + Math.random() ** 3 * 1.9;     // small, crisp dots
     f.x = rand(0, W); f.y = anywhere ? rand(-20, groundY) : rand(-24, -4);
-    f.vy = 20 + f.r * 15; f.vx = 0;
-    f.ph = rand(0, 6.3); f.fr = rand(0.6, 1.6); f.sw = rand(6, 18);
+    f.vy = (85 + f.r * 40) * S; f.vx = 0;     // falls briskly, bigger ones faster
+    f.ph = rand(0, 6.3); f.fr = rand(0.8, 2); f.sw = rand(3, 10);
     return f;
   }
 
@@ -354,13 +354,13 @@
       let landed = false;
       if (f.x > isl.x0 + 3 && f.x < isl.x1 - 3 && f.y < isl.y + ISL_H) {
         const s = islandTop(f.x) - capAt(f.x);
-        if (f.y >= s && py < s + 6) { addCap(f.x, f.r * 2.6); landed = true; }
+        if (f.y >= s && py < s + 8) { addCap(f.x, f.r * 0.9); landed = true; }
       }
-      if (!landed && f.y >= groundY - hAt(f.x)) { addGround(f.x, f.r * 2.6); landed = true; }
+      if (!landed && f.y >= groundY - hAt(f.x)) { addGround(f.x, f.r * 0.7); landed = true; }
       if (landed || f.y > H + 10) { if (snowing && flakes.length <= want) newFlake(f); else flakes.splice(k, 1); }
     }
-    relax(gh, 1.4, 0.25); relax(gh, 1.4, 0.25);
-    relax(cap, 1.2, 0.2);
+    for (let p = 0; p < 4; p++) relax(gh, 0.45, 0.35); // settles flat
+    relax(cap, 0.5, 0.3); relax(cap, 0.5, 0.3);
     let capAvg = 0; for (let i = 0; i < capN; i++) capAvg += cap[i]; capAvg /= capN;
     mini = capAvg > 5.5 ? Math.min(1, mini + h * 1.5) : mini;
     islandJolt = Math.max(0, islandJolt - h * 3);
@@ -756,7 +756,7 @@
     ctx.restore();
   }
   function drawFlakes(small) {
-    ctx.fillStyle = small ? 'rgba(255, 255, 255, 0.5)' : 'rgba(255, 255, 255, 0.92)';
+    ctx.fillStyle = small ? 'rgba(255, 255, 255, 0.72)' : '#fff';
     ctx.beginPath();
     for (const f of flakes) { if ((f.r < 1.5) !== small) continue; ctx.moveTo(f.x + f.r, f.y); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); }
     ctx.fill();
@@ -805,8 +805,12 @@
     const n = gh.length;
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(0, groundY + 0.5); ctx.lineTo(W, groundY + 0.5); ctx.stroke();
-    const g = ctx.createLinearGradient(0, groundY - 40 * S, 0, groundY);
-    g.addColorStop(0, SNOW_TOP); g.addColorStop(1, SNOW_LOW);
+    // A soft blue shadow under the ledge, then the snow: bright white on top, a touch of blue at its foot.
+    const sh = ctx.createLinearGradient(0, groundY, 0, groundY + 10 * S);
+    sh.addColorStop(0, "rgba(170, 195, 240, 0.22)"); sh.addColorStop(1, "rgba(170, 195, 240, 0)");
+    ctx.fillStyle = sh; ctx.fillRect(0, groundY, W, 10 * S);
+    const g = ctx.createLinearGradient(0, groundY - 16 * S, 0, groundY);
+    g.addColorStop(0, SNOW_TOP); g.addColorStop(0.55, "#f3f6fc"); g.addColorStop(1, "#cdd7ea");
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.moveTo(0, groundY);
     let px = 0, py = groundY - gh[0];
