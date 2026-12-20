@@ -726,7 +726,7 @@ function startDrag() {
     const p = screen.getCursorScreenPoint();
     const t = Date.now();
     dragTrail.push({ x: p.x, y: p.y, t });
-    while (dragTrail.length > 2 && t - dragTrail[0].t > THROW_WINDOW_MS) dragTrail.shift();
+    while (dragTrail.length > 2 && t - dragTrail[0].t > 600) dragTrail.shift();
     dragSpot = { x: from.x - d.x + p.x - start.x, y: from.y - d.y + p.y - start.y, top: from.top };
     placeIsland();
   }, 16);
@@ -734,17 +734,27 @@ function startDrag() {
 
 /** The pointer's last few spots while dragging, to tell how fast it was moving when it let go. */
 let dragTrail: { x: number; y: number; t: number }[] = [];
-const THROW_WINDOW_MS = 90;
+const THROW_WINDOW_MS = 110;
+/** Held still this long before letting go: put down, not thrown. */
+const STILL_MS = 160;
 /** Let go faster than this (px/s) and the island is thrown. */
-const THROW_SPEED = 900;
+const THROW_SPEED = 550;
 let flyTimer: NodeJS.Timeout | null = null;
 
 /** How fast the pointer was moving at the end of the drag, in px/s. */
 function throwSpeed(): { vx: number; vy: number } {
-  const recent = dragTrail.filter((p) => Date.now() - p.t < THROW_WINDOW_MS + 30);
-  if (recent.length < 2) return { vx: 0, vy: 0 };
-  const a = recent[0];
-  const b = recent[recent.length - 1];
+  const now = Date.now();
+  const p = screen.getCursorScreenPoint();
+  dragTrail.push({ x: p.x, y: p.y, t: now });
+  // The release reaches us a moment late, so the trail ends with the pointer standing still. Measure over the last
+  // stretch where it was still moving; held still on purpose for a while before letting go is not a throw.
+  let last = dragTrail.length - 1;
+  while (last > 0 && dragTrail[last].x === dragTrail[last - 1].x && dragTrail[last].y === dragTrail[last - 1].y) last--;
+  if (last < 1 || now - dragTrail[last].t > STILL_MS) return { vx: 0, vy: 0 };
+  const b = dragTrail[last];
+  let first = last;
+  while (first > 0 && b.t - dragTrail[first - 1].t <= THROW_WINDOW_MS) first--;
+  const a = dragTrail[first];
   const dt = Math.max(16, b.t - a.t) / 1000;
   return { vx: (b.x - a.x) / dt, vy: (b.y - a.y) / dt };
 }
@@ -792,6 +802,7 @@ function endDrag() {
   clearInterval(dragTimer);
   dragTimer = null;
   const { vx, vy } = throwSpeed();
+  if (!app.isPackaged) log(`drag end: ${Math.round(Math.hypot(vx, vy))} px/s from ${dragTrail.length} points`);
   if (dragSpot && Math.hypot(vx, vy) > THROW_SPEED) {
     flyIsland(vx, vy);
     return;

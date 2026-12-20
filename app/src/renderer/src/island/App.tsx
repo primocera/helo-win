@@ -237,7 +237,13 @@ export function App() {
     if (state.settings.display.locked || e.button !== 0 || smoke) return;
     const at = e.target as HTMLElement;
     const handle = e.currentTarget.classList.contains('blink') || mode === 'idle' || (at.closest('.toolbar') !== null && at.closest('button') === null);
-    if (handle) press.current = { x: e.screenX, y: e.screenY, id: e.pointerId, dragging: false };
+    if (!handle) return;
+    press.current = { x: e.screenX, y: e.screenY, id: e.pointerId, dragging: false };
+    // The line is only 5 px tall: without holding the pointer from the start, a downward pull leaves it before the
+    // drag begins and the line never moves.
+    if (tucked) {
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* fine without */ }
+    }
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const p = press.current;
@@ -340,7 +346,7 @@ export function App() {
   });
 
   return (
-    <div className={`stage ${bottom ? 'edge-bottom' : 'edge-top'} ${smoke?.backdrop ? 'backdrop' : ''} ${state.place.floating ? 'floating' : ''} ${dragging ? 'dragging' : ''} ${compact ? 'face-only' : ''} ${tucked ? 'tucked' : ''} ${tucked && state.agents.mood === 'working' ? 'busy' : ''} ${joined ? 'joined' : ''} ${snowCap ? 'snow-cap' : ''}`}>
+    <div className={`stage ${bottom ? 'edge-bottom' : 'edge-top'} ${smoke?.backdrop ? 'backdrop' : ''} ${state.place.floating ? 'floating' : ''} ${dragging ? 'dragging' : ''} ${compact ? 'face-only' : ''} ${tucked ? 'tucked' : ''} ${tucked && state.agents.mood === 'working' ? 'busy' : ''} ${joined ? 'joined' : ''} ${snowCap ? 'snow-cap' : ''} ${state.flying ? 'flying' : ''}`}>
       {smoke?.faces ? <FaceSheet /> : (
         <>
           {state.settings.features.mascot && (
