@@ -257,7 +257,10 @@ export function eventBanner(input: Record<string, unknown>, agent: AgentName = '
   const who = AGENT_LABEL[agent];
   switch (input.hook_event_name) {
     case 'Stop':
-      return { kind: 'done', title: project ? `Finished in ${project}` : `${who} finished`, text: clip(input.last_assistant_message, 120) };
+      const said = clip(input.last_assistant_message, 120);
+      // Too long for one line: the whole answer (up to a short paragraph) goes in the answer window.
+      const answer = said.endsWith('…') ? clip(input.last_assistant_message, 420) : '';
+      return { kind: 'done', title: project ? `Finished in ${project}` : `${who} finished`, text: said, ...(answer ? { answer } : {}) };
     case 'NeedsInput':
       return { kind: 'input', title: `${who} needs your answer`, text: project ? `Open the terminal for ${project}` : 'Open the terminal' };
     case 'Failed':

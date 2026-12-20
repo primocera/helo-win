@@ -64,6 +64,8 @@ export interface Banner {
   clickable?: boolean;
   /** Clicking goes to the window of the session it is about. */
   jump?: boolean;
+  /** A finished agent's answer, when it is too long for one line: the line grows into a window that shows it. */
+  answer?: string;
 }
 
 export type LicenseStatus =
@@ -408,6 +410,8 @@ export interface IslandState {
   faceOnly: boolean;
   /** The idle island is a thin line right now, because the window in front lies under it. */
   tucked: boolean;
+  /** The island has been thrown and is flying to an edge (shown as Blink's face). */
+  flying?: boolean;
   /** Where the island sits now: which way it opens, and whether it is away from the screen edge. */
   place: { edge: Edge; floating: boolean };
 }

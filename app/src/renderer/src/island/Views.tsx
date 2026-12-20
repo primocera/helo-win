@@ -104,6 +104,45 @@ export function BannerView({ banner, now }: { banner: Banner; now: number }) {
   );
 }
 
+/** A finished agent's answer: the line has grown into a small chat window, and the answer types itself out. */
+export function AnswerView({ banner, now }: { banner: Banner; now: number }) {
+  const full = banner.answer ?? banner.text;
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    setShown(0);
+    // Starts once the island has finished growing; about 1.2 s for the longest answer.
+    const step = Math.max(1, Math.ceil(full.length / 70));
+    let timer = 0;
+    const start = window.setTimeout(() => {
+      timer = window.setInterval(() => setShown((n) => {
+        if (n + step >= full.length) window.clearInterval(timer);
+        return Math.min(full.length, n + step);
+      }), 16);
+    }, 320);
+    return () => { window.clearTimeout(start); window.clearInterval(timer); };
+  }, [full]);
+  return (
+    <div
+      className={`answer ${banner.clickable ? 'clickable' : ''}`}
+      onClick={banner.clickable ? () => window.helo.bannerClick() : undefined}
+      title={banner.clickable && banner.jump ? 'Click to go to its window' : undefined}
+    >
+      <div className="answer-head">
+        <span className={`app-icon kind-${banner.kind}`}>
+          <Icon name={BANNER_ICON[banner.kind]} size={17} />
+        </span>
+        <span className="banner-title">{banner.title}</span>
+        <span className="banner-time">{relativeTime(banner.at ?? now, now)}</span>
+      </div>
+      {/* The whole answer sits invisible underneath, so the window grows to its final size at once. */}
+      <p className="answer-text" aria-label={full}>
+        <span className="answer-ghost" aria-hidden="true">{full}</span>
+        <span className="answer-typed" aria-hidden="true">{full.slice(0, shown)}</span>
+      </p>
+    </div>
+  );
+}
+
 /** How long a card ignores clicks after it appears or changes, so a click meant for the app underneath cannot answer it. */
 const ARM_MS = 500;
 

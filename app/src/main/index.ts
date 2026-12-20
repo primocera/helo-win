@@ -421,7 +421,8 @@ function onEvent(input: HookInput, agent: AgentName) {
     chime();
     return;
   }
-  showBanner(banner, 6000, jump);
+  // An answer stays up long enough to read: a little longer for each word.
+  showBanner(banner, banner?.answer ? Math.min(14000, 6000 + banner.answer.length * 20) : 6000, jump);
 }
 
 // Browser chats (claude.ai, chatgpt.com) reported by the extension.
@@ -712,21 +713,85 @@ function saveDisplay(patch: Partial<Settings['display']>) {
 
 /** The island follows the pointer until the page says the button is up. */
 function startDrag() {
-  if (!island || island.isDestroyed() || dragTimer || settings.display.locked || smokeDir) return;
+  if (!island || island.isDestroyed() || dragTimer || flyTimer || settings.display.locked || smokeDir) return;
   const d = targetDisplay().bounds;
   const from = islandSpot();
   const start = screen.getCursorScreenPoint();
+  dragTrail = [];
   dragTimer = setInterval(() => {
     const p = screen.getCursorScreenPoint();
+    const t = Date.now();
+    dragTrail.push({ x: p.x, y: p.y, t });
+    while (dragTrail.length > 2 && t - dragTrail[0].t > THROW_WINDOW_MS) dragTrail.shift();
     dragSpot = { x: from.x - d.x + p.x - start.x, y: from.y - d.y + p.y - start.y, top: from.top };
     placeIsland();
   }, 16);
+}
+
+/** The pointer's last few spots while dragging, to tell how fast it was moving when it let go. */
+let dragTrail: { x: number; y: number; t: number }[] = [];
+const THROW_WINDOW_MS = 90;
+/** Let go faster than this (px/s) and the island is thrown. */
+const THROW_SPEED = 900;
+let flyTimer: NodeJS.Timeout | null = null;
+
+/** How fast the pointer was moving at the end of the drag, in px/s. */
+function throwSpeed(): { vx: number; vy: number } {
+  const recent = dragTrail.filter((p) => Date.now() - p.t < THROW_WINDOW_MS + 30);
+  if (recent.length < 2) return { vx: 0, vy: 0 };
+  const a = recent[0];
+  const b = recent[recent.length - 1];
+  const dt = Math.max(16, b.t - a.t) / 1000;
+  return { vx: (b.x - a.x) / dt, vy: (b.y - a.y) / dt };
+}
+
+/**
+ * Thrown: the island flies on (as Blink's face) and sticks to the top or bottom of the screen, whichever
+ * way it was thrown. A throw mostly sideways goes to the nearer of the two.
+ */
+function flyIsland(vx: number, vy: number) {
+  if (!dragSpot) return;
+  const d = targetDisplay();
+  const lowest = d.workArea.y + d.workArea.height - PILL - d.bounds.y;
+  const speed = Math.hypot(vx, vy);
+  const from = { x: dragSpot.x, y: dragSpot.y };
+  const toTop = Math.abs(vy) > speed * 0.35 ? vy < 0 : from.y + PILL / 2 < d.bounds.height / 2;
+  const to = { x: from.x + vx * 0.2, y: toTop ? 0 : lowest };
+  const ms = Math.min(620, Math.max(260, (Math.abs(to.y - from.y) / Math.max(400, Math.abs(vy))) * 1000 * 1.6));
+  const began = Date.now();
+  push({ flying: true });
+  flyTimer = setInterval(() => {
+    const k = Math.min(1, (Date.now() - began) / ms);
+    // Fast at first, like the throw, then easing onto the edge.
+    const e = 1 - (1 - k) ** 3;
+    dragSpot = { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e, top: toTop };
+    placeIsland();
+    if (k < 1) return;
+    if (flyTimer) clearInterval(flyTimer);
+    flyTimer = null;
+    landIsland();
+  }, 16);
+}
+
+/** Saves where the island ended up, as it was clamped and snapped, so it does not move again later. */
+function landIsland() {
+  const d = targetDisplay().bounds;
+  const spot = islandSpot();
+  dragSpot = null;
+  saveDisplay({ position: { x: Math.round(spot.x - d.x), y: Math.round(spot.y - d.y) } });
+  if (state.flying) push({ flying: false });
+  placeIsland();
 }
 
 function endDrag() {
   if (!dragTimer) return;
   clearInterval(dragTimer);
   dragTimer = null;
+  const { vx, vy } = throwSpeed();
+  if (dragSpot && Math.hypot(vx, vy) > THROW_SPEED) {
+    flyIsland(vx, vy);
+    return;
+  }
   if (dragSpot) {
     // Saved as it was clamped and snapped, so the island does not move again later.
     const d = targetDisplay().bounds;

@@ -217,3 +217,11 @@ test.runIf(process.platform === 'win32')('the hook commands work through cmd.exe
     expect(events).toEqual([{ name: 'UserPromptSubmit', agent: 'cursor' }, { name: 'Stop', agent: 'gemini' }, { name: 'Stop', agent: 'gemini' }]);
   });
 }, 30_000);
+
+test('a long answer goes in the answer window, a short one stays a one-line banner', () => {
+  const long = 'Fixed the login bug in auth.ts. The token was read before it was saved, so the first request after signing in failed. All 42 tests pass now.';
+  const b = eventBanner({ hook_event_name: 'Stop', cwd: 'C:/code/shop', last_assistant_message: long });
+  expect(b).toMatchObject({ kind: 'done', title: 'Finished in shop', answer: long });
+  expect(b?.text.endsWith('…')).toBe(true);
+  expect(eventBanner({ hook_event_name: 'Stop', cwd: 'C:/code/shop', last_assistant_message: 'Done.' })).not.toHaveProperty('answer');
+});

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 import { useIslandState, useNow } from './store';
-import { IdleView, BannerView, CardView, HudView, MenuView, DictationView } from './Views';
+import { IdleView, BannerView, AnswerView, CardView, HudView, MenuView, DictationView } from './Views';
 import { Panel, visibleTabs } from './Panel';
 import { BlinkFace, FACE_LABELS } from './Blink';
 import { playChime } from './sound';
@@ -8,9 +8,9 @@ import { idleSong } from '../../../shared/playback';
 import { faceFor, strongestMood, watchMood } from '../../../shared/face';
 import type { Behavior, ConvertFormat, Face, IslandState, PanelTab, SmokeView } from '../../../shared/types';
 
-type Mode = 'idle' | 'banner' | 'card' | 'hud' | 'panel' | 'menu' | 'dictation';
+type Mode = 'idle' | 'banner' | 'answer' | 'card' | 'hud' | 'panel' | 'menu' | 'dictation';
 
-const WIDTH: Record<Mode, number> = { idle: 214, banner: 440, card: 488, hud: 300, panel: 648, menu: 396, dictation: 440 };
+const WIDTH: Record<Mode, number> = { idle: 214, banner: 440, answer: 460, card: 488, hud: 300, panel: 648, menu: 396, dictation: 440 };
 const FIXED_HEIGHT: Partial<Record<Mode, number>> = { idle: 34, banner: 62, hud: 40, menu: 44, dictation: 62 };
 /** The closed island with a song title in it. */
 const SONG_WIDTH = 320;
@@ -130,11 +130,11 @@ export function App() {
     else if (showPanel) mode = 'panel';
     else if (state.dictation && state.settings.features.dictation) mode = 'dictation';
     else if (state.hud && state.settings.features.hud) mode = 'hud';
-    else if (state.banner) mode = 'banner';
+    else if (state.banner) mode = state.banner.answer ? 'answer' : 'banner';
   }
 
   // Ask for a big window only while the panel, the card or the face sheet is shown.
-  const needsFull = mode === 'panel' || mode === 'card' || Boolean(smoke?.faces);
+  const needsFull = mode === 'panel' || mode === 'card' || mode === 'answer' || Boolean(smoke?.faces);
   useEffect(() => {
     window.helo.size(needsFull ? 'full' : 'compact');
   }, [needsFull]);
@@ -272,7 +272,7 @@ export function App() {
 
   const decide = (id: string, b: Behavior) => window.helo.decide(id, b);
   // A thin line while idle, when the window in front lies under the island.
-  const tucked = state.tucked && mode === 'idle' && !smoke?.hover;
+  const tucked = state.tucked && mode === 'idle' && !smoke?.hover && !state.flying;
   // While music plays the closed island is wider, to fit the song's title.
   const song = mode === 'idle' ? idleSong(state, now) : '';
   const width = tucked ? TUCKED.width : mode === 'panel' && activeTab === 'map' ? MAP_WIDTH : song ? SONG_WIDTH : WIDTH[mode];
@@ -282,7 +282,8 @@ export function App() {
   // The pointer is close to the face (about 150 px): it looks happy to see you.
   const near = Math.abs(look.x) < 0.38 && Math.abs(look.y) < 0.5;
   // Just the face while idle, when a browser is in front or the user chose it.
-  const compact = state.faceOnly && mode === 'idle' && !tucked;
+  // Thrown, it flies as Blink's face alone.
+  const compact = (state.faceOnly && mode === 'idle' && !tucked) || Boolean(state.flying && state.settings.features.mascot);
   // Joined, the face is the island's left end. Alone in the middle (face only) there is nothing to join.
   const joined = state.settings.display.joined && state.settings.features.mascot && !compact && !tucked;
   const brokenNote = state.agents.claude.note.startsWith('Port ');
@@ -331,6 +332,7 @@ export function App() {
             <div className="island-content" ref={contentRef} key={mode}>
               {mode === 'idle' && <IdleView state={state} now={now} song={song} />}
               {mode === 'banner' && state.banner && <BannerView banner={state.banner} now={now} />}
+              {mode === 'answer' && state.banner && <AnswerView banner={state.banner} now={now} />}
               {mode === 'card' && <CardView request={state.requests[0]} more={state.requests.length - 1} onDecide={decide} />}
               {mode === 'hud' && state.hud && <HudView hud={state.hud} />}
               {mode === 'dictation' && state.dictation && <DictationView dictation={state.dictation} />}

@@ -161,6 +161,19 @@ button { font: inherit; color: inherit; }
 .banner-title, .banner-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .banner-time { flex: none; align-self: flex-start; margin-top: 13px; font-size: 11px; color: var(--dim); }
 
+/* ---- Answer: the line grows into a small chat window with what the agent said --- */
+
+.island.mode-answer { --r: 22px; }
+.answer { padding: 13px 18px 16px 16px; }
+.answer.clickable { cursor: pointer; }
+.answer.clickable:hover .banner-title { text-decoration: underline; }
+.answer-head { display: flex; align-items: center; gap: 12px; }
+.answer-head .banner-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.answer-head .banner-time { align-self: center; margin-top: 0; }
+.answer-text { display: grid; margin: 10px 0 0; font-size: 13px; line-height: 1.45; color: #e6e6ea; }
+.answer-ghost, .answer-typed { grid-area: 1 / 1; overflow-wrap: anywhere; }
+.answer-ghost { visibility: hidden; }
+
 /* ---- Permission card ----------------------------------------------------- */
 
 .card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; }
@@ -562,6 +575,9 @@ input[type="range"]:disabled::-webkit-slider-runnable-track { background: linear
 .stage.tucked .island-content { opacity: 0; pointer-events: none; }
 .stage.tucked .blink { opacity: 0; pointer-events: none; }
 .stage.tucked.busy .island { background: var(--mint); box-shadow: none; }
+/* The line starts black like Blink and turns pink half a second after it settles (the throw demo on the site does the same). */
+.stage.tucked:not(.busy) .island { animation: line-pink 0.35s ease 0.5s forwards; }
+@keyframes line-pink { to { background: #ff8fb4; box-shadow: 0 0 10px rgba(255, 143, 180, 0.35); } }
 
 /* ---- Joined: the face is the left end of the island, in one piece ----------- */
 .stage.joined .blink { border-radius: 0 0 0 var(--r); z-index: 1; }
