@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#050812">
+<title>Helo Work Galaxy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<style>
+  /* Test page: the work map as a galaxy. Every file of a made-up project is a point; what the agent reads or edits lights up. */
+  :root {
+    --ground: #050812;
+    --panel: #070c1a;
+    --line: #16213d;
+    --ink: #cfe6ff;
+    --muted: #5a6d94;
+    --dim: #33446a;
+    --cyan: #5ff0ff;
+    --edit: #e6fdff;
+    --plus: #5ff0b0;
+    --minus: #ff7a9a;
+    --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+    color-scheme: dark;
+  }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--mono);
+    overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-text-size-adjust: 100%;
+  }
+  .app {
+    position: fixed; inset: 0;
+    display: flex; flex-direction: column; gap: 8px;
+    padding-top: calc(8px + env(safe-area-inset-top, 0px));
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    box-sizing: border-box;
+  }
+  /* top bar */
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+  .brand { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
+  .brand svg { width: 26px; height: 20px; flex: none; }
+  .brand b { font-weight: 700; color: var(--ink); }
+  .brand span { color: var(--cyan); }
+  .tabs { display: flex; gap: 14px; font-size: 9px; letter-spacing: .16em; color: var(--muted); text-transform: uppercase; }
+  .tabs i { font-style: normal; padding-bottom: 3px; }
+  .tabs i.on { color: var(--cyan); border-bottom: 1px solid var(--cyan); }
+  .live { font-size: 10px; letter-spacing: .12em; color: var(--muted); white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+  .live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 8px var(--cyan); animation: pulse 1.6s ease-in-out infinite; }
+  .live em { font-style: normal; color: var(--ink); }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  /* the galaxy */
+  .stage {
+    position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden;
+    border: 1px solid var(--line);
+    background:
+      radial-gradient(60% 55% at 50% 50%, rgba(28, 52, 130, .35), transparent 70%),
+      radial-gradient(120% 90% at 50% 50%, #08102a, var(--ground) 75%);
+  }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  .stage canvas:active { cursor: grabbing; }
+  .corner { position: absolute; width: 12px; height: 12px; border: 0 solid rgba(95, 240, 255, .45); pointer-events: none; }
+  .c1 { left: 6px; top: 6px; border-left-width: 1px; border-top-width: 1px; }
+  .c2 { right: 6px; top: 6px; border-right-width: 1px; border-top-width: 1px; }
+  .c3 { left: 6px; bottom: 6px; border-left-width: 1px; border-bottom-width: 1px; }
+  .c4 { right: 6px; bottom: 6px; border-right-width: 1px; border-bottom-width: 1px; }
+  .hud { position: absolute; font-size: 9px; letter-spacing: .14em; color: var(--muted); text-transform: uppercase; pointer-events: none; white-space: nowrap; }
+  .hud b { color: var(--ink); font-weight: 500; }
+  .hud.tl { left: 24px; top: 12px; }
+  .hud.tr { right: 24px; top: 12px; text-align: right; }
+  .hud.bl { left: 24px; bottom: 12px; color: var(--dim); transition: opacity .6s; }
+
+  /* the two terminal panes */
+  .panes { display: grid; grid-template-columns: 1fr; gap: 8px; flex: none; }
+  .pane { border: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-width: 0; height: 104px; }
+  .pane h2 {
+    margin: 0; padding: 5px 9px; font-size: 9px; font-weight: 500; letter-spacing: .12em; color: var(--muted);
+    border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; white-space: nowrap; text-transform: lowercase;
+  }
+  .pane h2 span:first-child { color: var(--ink); }
+  .body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; padding: 4px 9px 5px; }
+  .row { font-size: 10px; line-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #8ea6cf; }
+  .row .t { color: var(--dim); }
+  .row .k { display: inline-block; width: 5ch; color: var(--muted); }
+  .row .k.read { color: var(--cyan); }
+  .row .k.edit { color: var(--edit); }
+  .row .k.you { color: #ffcf8a; }
+  .row .k.done { color: var(--plus); }
+  .row .p { color: var(--ink); }
+  .row .d { color: var(--muted); }
+  .row.new { animation: arrive .5s ease-out; }
+  @keyframes arrive { from { background: rgba(95, 240, 255, .14); } to { background: transparent; } }
+  .stat { display: grid; grid-template-columns: 1fr auto 9ch; gap: 8px; }
+  .stat .p { overflow: hidden; text-overflow: ellipsis; }
+  .stat .n { color: var(--ink); text-align: right; }
+  .bar { letter-spacing: -.05em; overflow: hidden; }
+  .bar .a { color: var(--plus); }
+  .bar .r { color: var(--minus); }
+  .sum { color: var(--muted); }
+
+  @media (min-width: 760px) {
+    .app { padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); gap: 10px; }
+    .panes { grid-template-columns: 1.25fr 1fr; gap: 10px; }
+    .pane { height: 176px; }
+    .row { font-size: 11px; line-height: 17px; }
+    .hud { font-size: 10px; }
+  }
+  @media (max-height: 520px) {
+    .pane { height: 92px; }
+    .panes { grid-template-columns: 1.25fr 1fr; }
+  }
+  @media (max-width: 420px) {
+    .tabs { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 40 30" aria-hidden="true"><rect x="0.5" y="0.5" width="39" height="29" rx="11" fill="#000" stroke="#24345c"/><path id="le" fill="#fff"/><path id="re" fill="#fff"/><path id="mo" fill="#fff"/></svg>
+      <b>Helo</b><span>work map</span>
+    </div>
+    <nav class="tabs" aria-hidden="true"><i class="on">galaxy</i><i>rows</i><i>sessions</i></nav>
+    <div class="live">LIVE <em id="clock">00:00</em></div>
+  </header>
+
+  <main class="stage" id="stage">
+    <canvas id="g" aria-label="A map of the project's files; the ones the agent reads and edits light up"></canvas>
+    <i class="corner c1"></i><i class="corner c2"></i><i class="corner c3"></i><i class="corner c4"></i>
+    <div class="hud tl"><b id="nFiles">0</b> files · <b id="nRead">0</b> read · <b id="nEdit">0</b> edited</div>
+    <div class="hud tr">helo-win · <b id="nStep">step 00</b></div>
+    <div class="hud bl" id="hint">drag to turn</div>
+  </main>
+
+  <section class="panes">
+    <div class="pane">
+      <h2><span>› session</span><span>main · 3f2a</span></h2>
+      <div class="body" id="log"></div>
+    </div>
+    <div class="pane">
+      <h2><span>› git diff --stat</span><span id="branch">fix/map-flicker</span></h2>
+      <div class="body" id="diff"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const TAU = Math.PI * 2;
+
+  /* ---------- Blink's faces (the shapes from site/lib/blink.ts, on a 40 x 30 box) ---------- */
+  const K = 0.5523;
+  function shape(cx, cy, rx, top, bottom) {
+    const f = (n) => n.toFixed(2), t = cy - top, b = cy + bottom;
+    return "M" + f(cx - rx) + " " + f(cy) +
+      "C" + f(cx - rx) + " " + f(cy - K * top) + " " + f(cx - K * rx) + " " + f(t) + " " + f(cx) + " " + f(t) +
+      "C" + f(cx + K * rx) + " " + f(t) + " " + f(cx + rx) + " " + f(cy - K * top) + " " + f(cx + rx) + " " + f(cy) +
+      "C" + f(cx + rx) + " " + f(cy + K * bottom) + " " + f(cx + K * rx) + " " + f(b) + " " + f(cx) + " " + f(b) +
+      "C" + f(cx - K * rx) + " " + f(b) + " " + f(cx - rx) + " " + f(cy + K * bottom) + " " + f(cx - rx) + " " + f(cy) + "Z";
+  }
+  const FACES = {
+    calm: [shape(14, 12, 3.3, 2.5, 2.5), shape(26, 12, 3.3, 2.5, 2.5), shape(20, 19.6, 2.6, -1.5, 1.5)],
+    done: [shape(14, 12.6, 3.3, 2.4, -2.4), shape(26, 12.6, 3.3, 2.4, -2.4), shape(20, 18.8, 3.4, 0, 3.4)],
+    shut: [shape(14, 12, 3.3, 0.5, 0.5), shape(26, 12, 3.3, 0.5, 0.5), shape(20, 19.6, 2.6, -1.5, 1.5)],
+  };
+  const hasPath2D = typeof Path2D === "function";
+  const FACE_PATHS = {};
+  if (hasPath2D) for (const k in FACES) FACE_PATHS[k] = FACES[k].map((d) => new Path2D(d));
+  ["le", "re", "mo"].forEach((id, i) => document.getElementById(id).setAttribute("d", FACES.calm[i]));
+
+  /* ---------- the made-up project ---------- */
+  let seed = 20261220;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) / 2;
+
+  const FOLDERS = [
+    { id: "", label: "", c: [0, 0, 0], r: 0.17, n: 260, extra: 4,
+      files: ["CLAUDE.md", "README.md", "package.json", "tsconfig.json", "electron.vite.config.ts", ".gitignore"] },
+    { id: "src/renderer/island/", c: [-0.66, 0.04, -0.22], r: 0.33, n: 900, extra: 26,
+      files: ["Island.tsx", "Blink.tsx", "WorkMap.tsx", "Rows.tsx", "Tabs.tsx", "Usage.tsx", "sound.ts", "layout.ts", "island.css", "Peek.tsx", "useBoard.ts"] },
+    { id: "src/main/", c: [0.58, -0.05, -0.34], r: 0.27, n: 640, extra: 22,
+      files: ["index.ts", "workmap.ts", "hooks.ts", "tray.ts", "window.ts", "format.ts", "ipc.ts", "settings.ts", "codex.ts", "gemini.ts", "cursor.ts"] },
+    { id: "src/shared/map/", c: [0.1, 0.07, 0.56], r: 0.24, n: 520, extra: 12,
+      files: ["draw.ts", "feed.ts", "classify.ts", "setup.ts", "types.ts", "stations.ts"] },
+    { id: "test/", c: [0.8, 0.06, 0.4], r: 0.2, n: 380, extra: 14,
+      files: ["workmap.test.ts", "feed.test.ts", "classify.test.ts", "hooks.test.ts", "format.test.ts"] },
+    { id: "docs/", c: [-0.38, -0.07, 0.72], r: 0.18, n: 300, extra: 8,
+      files: ["work-map.md", "hooks.md", "release.md", "privacy.md"] },
+    { id: "scripts/", c: [-0.95, -0.04, 0.34], r: 0.14, n: 200, extra: 6,
+      files: ["release.mjs", "icons.mjs", "sign.ps1"] },
+    { id: "site/", c: [0.04, -0.03, -0.88], r: 0.36, n: 1050, extra: 58,
+      files: ["app/page.tsx", "app/layout.tsx", "app/sections/WorkMapSection.tsx", "app/sections/Hero.tsx", "lib/blink.ts", "lib/product.ts", "next.config.ts"] },
+  ];
+
+  // Particles, kept grouped by colour so a frame changes fillStyle only a few times.
+  const COLORS = ["#2a52ff", "#4a86ff", "#58c6ff", "#a9c8ff"];
+  const groups = COLORS.map(() => []);
+  const addParticle = (x, y, z, a, s) => {
+    const c = rnd();
+    const g = c < 0.42 ? 0 : c < 0.75 ? 1 : c < 0.93 ? 2 : 3;
+    groups[g].push(x, y, z, a, s);
+  };
+  for (const f of FOLDERS) {
+    for (let i = 0; i < f.n; i++) {
+      const th = rnd() * TAU, ph = Math.acos(2 * rnd() - 1);
+      const rr = f.r * Math.pow(rnd(), 0.75) * (0.4 + 0.8 * Math.abs(gauss()) + 0.3);
+      addParticle(f.c[0] + rr * Math.sin(ph) * Math.cos(th), f.c[1] + rr * Math.cos(ph) * 0.42, f.c[2] + rr * Math.sin(ph) * Math.sin(th),
+        0.25 + rnd() * 0.55, rnd() < 0.08 ? 1.7 : rnd() < 0.5 ? 1.1 : 0.8);
+    }
+    // a filament from the project root out to each folder
+    if (f.id) for (let i = 0; i < 90; i++) {
+      const u = rnd(), w = 0.035 + 0.05 * Math.sin(u * Math.PI);
+      addParticle(f.c[0] * u + gauss() * w, f.c[1] * u + gauss() * w * 0.5, f.c[2] * u + gauss() * w, 0.18 + rnd() * 0.3, 0.8);
+    }
+  }
+  // the faint disk all around
+  for (let i = 0; i < 900; i++) {
+    const a = rnd() * TAU, r = 0.15 + Math.pow(rnd(), 0.6) * 1.25;
+    addParticle(Math.cos(a) * r, gauss() * 0.09, Math.sin(a) * r, 0.1 + rnd() * 0.25, 0.8);
+  }
+  const PARTS = groups.map((g) => new Float32Array(g));
+
+  // File nodes
+  const nodes = [];
+  const byPath = {};
+  for (const f of FOLDERS) {
+    f.nodes = [];
+    const all = f.files.length + f.extra;
+    for (let i = 0; i < all; i++) {
+      const th = rnd() * TAU, ph = Math.acos(2 * rnd() - 1), rr = f.r * (0.15 + 0.6 * Math.sqrt(rnd()));
+      const n = {
+        x: f.c[0] + rr * Math.sin(ph) * Math.cos(th), y: f.c[1] + rr * Math.cos(ph) * 0.4, z: f.c[2] + rr * Math.sin(ph) * Math.sin(th),
+        path: i < f.files.length ? f.id + f.files[i] : null, name: i < f.files.length ? f.files[i].split("/").pop() : null,
+        folder: f, heat: 0, floor: 0, kind: "", sx: 0, sy: 0, sf: 1, labelAt: -1,
+      };
+      nodes.push(n); f.nodes.push(n);
+      if (n.path) byPath[n.path] = n;
+    }
+  }
+  document.getElementById("nFiles").textContent = nodes.length;
+
+  /* ---------- the scripted session ---------- */
+  const SCRIPT = [
+    { k: "you", text: "the map flickers every time the board changes, fix it" },
+    { k: "read", p: "CLAUDE.md", d: "84 lines" },
+    { k: "grep", q: "drawMap", ps: ["src/renderer/island/WorkMap.tsx", "src/shared/map/draw.ts", "site/app/sections/WorkMapSection.tsx", "test/workmap.test.ts"] },
+    { k: "read", p: "src/renderer/island/WorkMap.tsx", d: "97 lines" },
+    { k: "read", p: "src/shared/map/draw.ts", d: "412 lines" },
+    { k: "read", p: "src/main/workmap.ts", d: "299 lines" },
+    { k: "edit", p: "src/renderer/island/WorkMap.tsx", a: 12, r: 4 },
+    { k: "read", p: "test/workmap.test.ts", d: "188 lines" },
+    { k: "edit", p: "test/workmap.test.ts", a: 28, r: 0 },
+    { k: "bash", cmd: "npm test", out: "46 passed", tag: "PASSED", p: "package.json" },
+    { k: "edit", p: "src/shared/map/draw.ts", a: 6, r: 2 },
+    { k: "read", p: "docs/work-map.md", d: "61 lines" },
+    { k: "edit", p: "docs/work-map.md", a: 4, r: 1 },
+    { k: "bash", cmd: "npm run typecheck", out: "0 errors", tag: "OK", p: "package.json" },
+    { k: "done" },
+  ];
+  const HOLD = { you: 1.7, read: 1.55, edit: 1.9, grep: 2.3, bash: 2.3, done: 3.8 };
+  const TRAVEL = 0.62;
+  const SPEED = 4.3; // session seconds per real second, for the clocks
+
+  /* ---------- DOM bits ---------- */
+  const $ = (id) => document.getElementById(id);
+  const stage = $("stage"), cv = $("g"), ctx = cv.getContext("2d");
+  const logEl = $("log"), diffEl = $("diff"), clockEl = $("clock"), hint = $("hint");
+  const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const mmss = (s) => { s = Math.max(0, Math.floor(s)); return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); };
+
+  function log(kind, main, detail) {
+    const div = document.createElement("div");
+    div.className = "row new";
+    div.innerHTML = '<span class="t">' + mmss(sessionT()) + '</span>  <span class="k ' + kind + '">' + kind + '</span> <span class="p">' + esc(main) + "</span>" +
+      (detail ? '  <span class="d">' + esc(detail) + "</span>" : "");
+    logEl.appendChild(div);
+    while (logEl.children.length > 14) logEl.removeChild(logEl.firstChild);
+  }
+  function logPlain(html) {
+    const div = document.createElement("div");
+    div.className = "row new";
+    div.innerHTML = html;
+    logEl.appendChild(div);
+    while (logEl.children.length > 14) logEl.removeChild(logEl.firstChild);
+  }
+
+  let diff = {}; // path -> {a, r}
+  function renderDiff(flash) {
+    const paths = Object.keys(diff);
+    const max = Math.max(1, ...paths.map((p) => diff[p].a + diff[p].r));
+    let a = 0, r = 0, html = "";
+    for (const p of paths) {
+      const d = diff[p]; a += d.a; r += d.r;
+      const width = 9, tot = d.a + d.r, cells = Math.max(1, Math.round((tot / max) * width));
+      const ac = Math.round((d.a / tot) * cells), rc = cells - ac;
+      html += '<div class="row stat' + (p === flash ? " new" : "") + '"><span class="p">' + esc(p) + '</span><span class="n">' + tot +
+        '</span><span class="bar"><span class="a">' + "+".repeat(ac) + '</span><span class="r">' + "-".repeat(rc) + "</span></span></div>";
+    }
+    html += paths.length
+      ? '<div class="row sum">' + paths.length + " file" + (paths.length > 1 ? "s" : "") + " changed, " + a + " insertions(+), " + r + " deletions(-)</div>"
+      : '<div class="row sum">nothing changed yet</div>';
+    diffEl.innerHTML = html;
+  }
+
+  /* ---------- canvas, sprites ---------- */
+  let W = 0, H = 0, DPR = 1;
+  function resize() {
+    const r = stage.getBoundingClientRect();
+    W = Math.max(1, r.width); H = Math.max(1, r.height);
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  }
+  if (typeof ResizeObserver === "function") new ResizeObserver(resize).observe(stage);
+  window.addEventListener("resize", resize);
+  resize();
+
+  function sprite(r, g, b, soft) {
+    const c = document.createElement("canvas"); c.width = c.height = 64;
+    const x = c.getContext("2d"), gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, "rgba(" + r + "," + g + "," + b + ",1)");
+    gr.addColorStop(soft ? 0.5 : 0.18, "rgba(" + r + "," + g + "," + b + "," + (soft ? 0.25 : 0.5) + ")");
+    gr.addColorStop(1, "rgba(" + r + "," + g + "," + b + ",0)");
+    x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+    return c;
+  }
+  const SP_NEB = sprite(30, 70, 230, true), SP_CYAN = sprite(70, 235, 255), SP_WHITE = sprite(225, 252, 255), SP_BLUE = sprite(60, 120, 255);
+
+  /* ---------- view ---------- */
+  let yaw = 0.6, pitch = 0.5, zoom = 1, yawVel = 0.045;
+  const FOV = 3.2;
+  let cosY = 1, sinY = 0, cosP = 1, sinP = 0, scale = 1, cx = 0, cy = 0;
+  function setView() {
+    cosY = Math.cos(yaw); sinY = Math.sin(yaw); cosP = Math.cos(pitch); sinP = Math.sin(pitch);
+    scale = Math.min(W / 2.3, H / 1.15) * zoom;
+    cx = W / 2; cy = H * 0.5;
+  }
+  const P = { x: 0, y: 0, f: 1 };
+  function project(x, y, z) {
+    const X = x * cosY - z * sinY, Z0 = x * sinY + z * cosY;
+    const Y = y * cosP - Z0 * sinP, Z = y * sinP + Z0 * cosP;
+    const f = FOV / (FOV + Z);
+    P.x = cx + X * scale * f; P.y = cy + Y * scale * f; P.f = f;
+    return P;
+  }
+
+  /* drag to turn, wheel to zoom */
+  let drag = null;
+  cv.addEventListener("pointerdown", (e) => {
+    drag = { x: e.clientX, y: e.clientY, t: performance.now(), v: 0 };
+    try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+    hint.style.opacity = "0";
+  });
+  cv.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const now = performance.now(), dx = e.clientX - drag.x, dy = e.clientY - drag.y, dt = Math.max(8, now - drag.t) / 1000;
+    yaw -= dx * 0.006;
+    pitch = Math.max(0.08, Math.min(1.25, pitch + dy * 0.004));
+    drag.v = (-dx * 0.006) / dt;
+    drag.x = e.clientX; drag.y = e.clientY; drag.t = now;
+  });
+  const end = () => { if (drag) { yawVel = Math.max(-2.5, Math.min(2.5, drag.v)); drag = null; } };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
+  cv.addEventListener("wheel", (e) => { e.preventDefault(); zoom = Math.max(0.6, Math.min(2.2, zoom * Math.exp(-e.deltaY * 0.0012))); }, { passive: false });
+
+  /* ---------- session state ---------- */
+  let loopT = 0, stepIdx = -1, stepT = 0, landed = false;
+  let blinkFrom = byPath["CLAUDE.md"], blinkTo = blinkFrom, blinkFace = "calm";
+  let trail = [];  // nodes in visit order
+  let rings = [];  // {n, t, c}
+  let rays = [];   // {a, b, t}
+  let callout = null; // {n, title, tag, detail, t, edit}
+  let readCount = 0, editCount = 0;
+  let resetFade = 0;
+  const sessionT = () => loopT * SPEED;
+
+  function startStep(i) {
+    stepIdx = i; stepT = 0; landed = false;
+    const s = SCRIPT[i];
+    $("nStep").textContent = "step " + String(i + 1).padStart(2, "0");
+    blinkFrom = blinkTo;
+    if (s.p) blinkTo = byPath[s.p];
+    if (s.k === "you") { blinkTo = byPath["CLAUDE.md"]; log("you", s.text); }
+    if (s.k === "grep") log("grep", s.q, "src/ site/ test/");
+    if (s.k === "bash") log("bash", s.cmd);
+    blinkFace = "calm";
+  }
+
+  function land(s) {
+    landed = true;
+    const n = blinkTo, now = loopT;
+    if (s.k === "read" || s.k === "edit") {
+      const edit = s.k === "edit";
+      if (n.kind !== "edit") n.kind = s.k;
+      n.heat = 1; n.floor = edit ? 0.6 : Math.max(n.floor, 0.4); n.labelAt = now;
+      rings.push({ n, t: now, c: edit ? SP_WHITE : SP_CYAN });
+      if (trail[trail.length - 1] !== n) trail.push(n);
+      if (trail.length > 7) trail.shift();
+      if (edit) {
+        const d = diff[s.p] || { a: 0, r: 0 }; d.a += s.a; d.r += s.r; diff[s.p] = d;
+        editCount = Object.keys(diff).length; renderDiff(s.p);
+        log("edit", s.p, "+" + s.a + " −" + s.r);
+        callout = { n, title: s.p, tag: "EDITED", detail: "+" + s.a + " −" + s.r, t: now, edit: true };
+      } else {
+        readCount++;
+        log("read", s.p, s.d);
+        callout = { n, title: s.p, tag: "READ", detail: s.d, t: now, edit: false };
+      }
+    } else if (s.k === "grep") {
+      s.ps.forEach((p, i) => {
+        const m = byPath[p];
+        rays.push({ a: n, b: m, t: now + i * 0.12 });
+        rings.push({ n: m, t: now + i * 0.12, c: SP_BLUE });
+        m.heat = Math.max(m.heat, 0.75); m.floor = Math.max(m.floor, 0.18); m.labelAt = now;
+      });
+      log("grep", "→ " + s.ps.length + " files", s.q);
+      callout = { n, title: "grep " + s.q, tag: s.ps.length + " MATCHED", detail: "", t: now };
+    } else if (s.k === "bash") {
+      n.heat = Math.max(n.heat, 0.7);
+      rings.push({ n, t: now, c: SP_BLUE });
+      logPlain('<span class="t">' + mmss(sessionT()) + '</span>  <span class="k done">  ✓</span> <span class="d">' + esc(s.out) + "</span>");
+      callout = { n, title: s.cmd, tag: s.tag, detail: s.out, t: now };
+    } else if (s.k === "you") {
+      callout = null;
+    } else if (s.k === "done") {
+      blinkFace = "done";
+      nodes.forEach((m) => { if (m.floor > 0.3) { rings.push({ n: m, t: now + rnd() * 0.4, c: SP_CYAN }); m.heat = 1; } });
+      log("done", mmss(sessionT()).replace(":", "m ") + "s", readCount + " read · " + editCount + " edited");
+      callout = { n, title: "done", tag: "ANSWERED", detail: mmss(sessionT()), t: now };
+    }
+    $("nRead").textContent = readCount;
+    $("nEdit").textContent = editCount;
+  }
+
+  function restart() {
+    nodes.forEach((m) => { m.floor = 0; m.kind = ""; m.labelAt = -1; });
+    trail = []; rings = []; rays = []; callout = null; diff = {}; readCount = 0; editCount = 0;
+    $("nRead").textContent = "0"; $("nEdit").textContent = "0";
+    renderDiff();
+    loopT = 0;
+    logPlain('<span class="d">· · ·</span>');
+    startStep(0);
+  }
+
+  /* ---------- drawing helpers ---------- */
+  const ease = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+  function font(px, w) { ctx.font = (w || 500) + " " + px + 'px "JetBrains Mono", ui-monospace, Menlo, monospace'; }
+
+  function tag(x, y, text, bright) {
+    font(9);
+    const w = ctx.measureText(text).width + 10;
+    x = Math.max(6, Math.min(W - w - 6, x - w / 2));
+    ctx.fillStyle = bright ? "rgba(10, 40, 70, .85)" : "rgba(8, 14, 34, .72)";
+    ctx.fillRect(x, y - 8, w, 15);
+    ctx.strokeStyle = bright ? "rgba(95, 240, 255, .7)" : "rgba(110, 150, 230, .28)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y - 7.5, w - 1, 14);
+    ctx.fillStyle = bright ? "#bff8ff" : "rgba(170, 195, 240, .75)";
+    ctx.fillText(text, x + 5, y + 3);
+  }
+
+  function drawCallout(c, now) {
+    const n = c.n, age = now - c.t;
+    const a = Math.min(1, age / 0.25) * (age > 2.6 ? Math.max(0, 1 - (age - 2.6) / 0.4) : 1);
+    if (a <= 0) return;
+    ctx.globalAlpha = a;
+    font(10, 500);
+    const tagText = " / " + c.tag;
+    const tw = ctx.measureText(c.title).width, gw = ctx.measureText(tagText).width;
+    font(9, 400);
+    const dw = c.detail ? ctx.measureText(c.detail).width : 0;
+    const bw = Math.max(tw + gw, dw) + 16, bh = c.detail ? 34 : 21;
+    const right = n.sx < W * 0.55;
+    let bx = right ? n.sx + 42 : n.sx - 42 - bw;
+    let by = n.sy - 46;
+    if (bx + bw > W - 8) bx = W - 8 - bw;
+    if (bx < 8) bx = 8;
+    if (by < 30) by = n.sy + 26;
+    if (by + bh > H - 8) by = H - 8 - bh;
+    // elbow from the node to the box
+    const ex = right ? bx : bx + bw, ey = by + bh / 2;
+    ctx.strokeStyle = "rgba(95, 240, 255, .75)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(n.sx, n.sy);
+    ctx.lineTo(n.sx + (ex - n.sx) * 0.45, ey);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(6, 18, 40, .88)";
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = "rgba(95, 240, 255, .55)";
+    ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    ctx.fillStyle = "#5ff0ff";
+    ctx.fillRect(right ? bx : bx + bw - 2, by, 2, bh);
+    font(10, 500);
+    ctx.fillStyle = c.edit ? "#ffffff" : "#d8f4ff";
+    ctx.fillText(c.title, bx + 8, by + 14);
+    ctx.fillStyle = "#5ff0ff";
+    ctx.fillText(tagText, bx + 8 + tw, by + 14);
+    if (c.detail) {
+      font(9, 400);
+      ctx.fillStyle = "rgba(150, 180, 225, .8)";
+      ctx.fillText(c.detail, bx + 8, by + 27);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawBlink(x, y, s, face, blinkShut, now) {
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = 0.35;
+    ctx.drawImage(SP_CYAN, x - 34 * s, y - 34 * s, 68 * s, 68 * s);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    ctx.save();
+    ctx.translate(x - 20 * s, y - 15 * s);
+    ctx.scale(s, s);
+    const r = 11;
+    ctx.beginPath();
+    ctx.moveTo(r, 0); ctx.lineTo(40 - r, 0); ctx.quadraticCurveTo(40, 0, 40, r); ctx.lineTo(40, 30 - r); ctx.quadraticCurveTo(40, 30, 40 - r, 30);
+    ctx.lineTo(r, 30); ctx.quadraticCurveTo(0, 30, 0, 30 - r); ctx.lineTo(0, r); ctx.quadraticCurveTo(0, 0, r, 0); ctx.closePath();
+    ctx.fillStyle = "#000";
+    ctx.fill();
+    ctx.lineWidth = 1 / s;
+    ctx.strokeStyle = "rgba(120, 230, 255, .6)";
+    ctx.stroke();
+    ctx.fillStyle = "#fff";
+    if (hasPath2D) {
+      const p = FACE_PATHS[blinkShut && face === "calm" ? "shut" : face];
+      ctx.fill(p[0]); ctx.fill(p[1]); ctx.fill(p[2]);
+    } else {
+      ctx.fillRect(11, 10, 6, 4); ctx.fillRect(23, 10, 6, 4); ctx.fillRect(17, 18, 6, 2);
+    }
+    ctx.restore();
+  }
+
+  /* ---------- frame ---------- */
+  let last = performance.now(), wall = 0;
+  renderDiff();
+  startStep(0);
+
+  function frame(t) {
+    const dt = Math.min(0.05, (t - last) / 1000);
+    last = t; wall += dt;
+    loopT += dt; stepT += dt;
+
+    // script
+    const s = SCRIPT[stepIdx];
+    const travel = s.k === "you" || s.k === "grep" || s.k === "done" || blinkFrom === blinkTo ? 0.0001 : TRAVEL;
+    if (!landed && stepT >= travel) land(s);
+    if (stepT >= travel + HOLD[s.k]) {
+      if (stepIdx + 1 < SCRIPT.length) startStep(stepIdx + 1);
+      else restart();
+    }
+    clockEl.textContent = mmss(sessionT());
+
+    // turn
+    if (!drag) {
+      yawVel += (0.045 - yawVel) * Math.min(1, dt * 1.4);
+      yaw += yawVel * dt;
+    }
+    setView();
+
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    // nebula behind each folder
+    ctx.globalCompositeOperation = "lighter";
+    for (const f of FOLDERS) {
+      const p = project(f.c[0], f.c[1], f.c[2]);
+      const r = f.r * scale * p.f * 2.6;
+      ctx.globalAlpha = 0.32;
+      ctx.drawImage(SP_NEB, p.x - r, p.y - r * 0.75, r * 2, r * 1.5);
+      f.sx = p.x; f.sy = p.y; f.sf = p.f;
+    }
+
+    // particles
+    const tw = wall * 0.7;
+    for (let g = 0; g < PARTS.length; g++) {
+      const arr = PARTS[g];
+      ctx.fillStyle = COLORS[g];
+      for (let i = 0; i < arr.length; i += 5) {
+        const x = arr[i], y = arr[i + 1], z = arr[i + 2];
+        const X = x * cosY - z * sinY, Z0 = x * sinY + z * cosY;
+        const Y = y * cosP - Z0 * sinP, Z = y * sinP + Z0 * cosP;
+        const f = FOV / (FOV + Z);
+        const sx = cx + X * scale * f, sy = cy + Y * scale * f;
+        if (sx < -2 || sy < -2 || sx > W + 2 || sy > H + 2) continue;
+        const depth = Math.min(1, Math.max(0.15, (f - 0.62) * 1.6));
+        ctx.globalAlpha = arr[i + 3] * depth * (0.8 + 0.2 * Math.sin(tw + i));
+        const sz = arr[i + 4] * (0.6 + f * 0.45);
+        ctx.fillRect(sx, sy, sz, sz);
+      }
+    }
+
+    // file nodes
+    const now = loopT;
+    for (const n of nodes) {
+      const p = project(n.x, n.y, n.z);
+      n.sx = p.x; n.sy = p.y; n.sf = p.f;
+      n.heat += (n.floor - n.heat) * Math.min(1, dt * 1.1);
+      const depth = Math.min(1, Math.max(0.2, (p.f - 0.62) * 1.6));
+      ctx.globalAlpha = 0.55 * depth;
+      ctx.drawImage(SP_BLUE, p.x - 4, p.y - 4, 8, 8);
+      if (n.heat > 0.02) {
+        const pulse = 1 + 0.12 * Math.sin(wall * 4 + n.x * 9);
+        const r = (6 + 16 * n.heat) * pulse * p.f;
+        ctx.globalAlpha = Math.min(1, n.heat * 1.1);
+        ctx.drawImage(n.kind === "edit" ? SP_WHITE : SP_CYAN, p.x - r, p.y - r, r * 2, r * 2);
+        ctx.globalAlpha = Math.min(1, n.heat + 0.3);
+        ctx.fillStyle = n.kind === "edit" ? "#ffffff" : "#b8fbff";
+        ctx.beginPath(); ctx.arc(p.x, p.y, 1.6 + 1.4 * n.heat, 0, TAU); ctx.fill();
+      }
+    }
+
+    // trail between the files the agent visited
+    ctx.lineWidth = 1;
+    for (let i = 1; i < trail.length; i++) {
+      const a = trail[i - 1], b = trail[i];
+      ctx.globalAlpha = 0.12 + 0.5 * (i / trail.length);
+      ctx.strokeStyle = "#5ff0ff";
+      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke();
+    }
+    // grep rays
+    rays = rays.filter((r) => now - r.t < 2.2);
+    for (const r of rays) {
+      const age = now - r.t; if (age < 0) continue;
+      const u = Math.min(1, age / 0.35);
+      ctx.globalAlpha = 0.7 * (1 - Math.max(0, age - 1.2) / 1);
+      ctx.strokeStyle = "#7fb0ff";
+      ctx.beginPath(); ctx.moveTo(r.a.sx, r.a.sy); ctx.lineTo(r.a.sx + (r.b.sx - r.a.sx) * u, r.a.sy + (r.b.sy - r.a.sy) * u); ctx.stroke();
+    }
+    // rings
+    rings = rings.filter((r) => now - r.t < 1.1);
+    ctx.strokeStyle = "#8ff6ff";
+    for (const r of rings) {
+      const age = now - r.t; if (age < 0) continue;
+      const u = age / 1.1;
+      ctx.globalAlpha = 0.85 * (1 - u);
+      ctx.beginPath(); ctx.arc(r.n.sx, r.n.sy, 4 + 30 * ease(u), 0, TAU); ctx.stroke();
+    }
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+
+    // scan line
+    const scanY = ((wall * 0.09) % 1) * H;
+    const gr = ctx.createLinearGradient(0, scanY - 46, 0, scanY);
+    gr.addColorStop(0, "rgba(95, 240, 255, 0)");
+    gr.addColorStop(1, "rgba(95, 240, 255, .07)");
+    ctx.fillStyle = gr; ctx.fillRect(0, scanY - 46, W, 46);
+    ctx.fillStyle = "rgba(95, 240, 255, .28)"; ctx.fillRect(0, scanY, W, 1);
+
+    // folder tags
+    const active = blinkTo && blinkTo.folder;
+    for (const f of FOLDERS) {
+      if (!f.id) continue;
+      tag(f.sx, f.sy - f.r * scale * f.sf * 0.62 - 6, f.id, f === active);
+    }
+    // labels for files the agent touched lately
+    font(9, 400);
+    for (const n of nodes) {
+      if (n.labelAt < 0 || n === (callout && callout.n)) continue;
+      const age = now - n.labelAt;
+      const a = age < 6 ? 0.85 : Math.max(0, 0.85 - (age - 6) * 0.25);
+      if (a <= 0.02) continue;
+      ctx.globalAlpha = a;
+      ctx.fillStyle = n.kind === "edit" ? "#ffffff" : "#a6eefc";
+      ctx.fillText(n.name, n.sx + 9, n.sy + 3);
+    }
+    ctx.globalAlpha = 1;
+
+    // Blink, hopping from file to file
+    let bx = blinkTo.sx, by = blinkTo.sy;
+    if (!landed && blinkFrom !== blinkTo) {
+      const u = ease(Math.min(1, stepT / TRAVEL));
+      const a = blinkFrom, b = blinkTo;
+      const p = project(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u - 0.22 * Math.sin(Math.PI * u), a.z + (b.z - a.z) * u);
+      bx = p.x; by = p.y;
+      ctx.strokeStyle = "rgba(95, 240, 255, .8)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(bx, by); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // crosshair ticks on the file being worked on
+    if (landed && (s.k === "read" || s.k === "edit")) {
+      const n = blinkTo, r = 13 + 2 * Math.sin(wall * 5);
+      ctx.strokeStyle = "rgba(95, 240, 255, .8)"; ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        ctx.moveTo(n.sx + dx * r, n.sy + dy * (r - 5)); ctx.lineTo(n.sx + dx * r, n.sy + dy * r); ctx.lineTo(n.sx + dx * (r - 5), n.sy + dy * r);
+      }
+      ctx.stroke();
+    }
+    if (callout) drawCallout(callout, now);
+    const hop = !landed && blinkFrom !== blinkTo;
+    const bs = W < 500 ? 0.6 : 0.72;
+    drawBlink(bx, by - 26 * bs - (hop ? 0 : 2 * Math.sin(wall * 2.2)), bs, blinkFace, (wall % 3.4) < 0.12, now);
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
