@@ -23,7 +23,7 @@ type Size = {
 };
 
 /** The app's corner radius for each mode (island.css). */
-const RADIUS = { idle: 14, hud: 16, panel: 26 } as const;
+const RADIUS = { idle: 14, hud: 16, answer: 22, panel: 26 } as const;
 
 /**
  * Like the Island in IslandMocks.tsx, plus the HUD's radius, and `max`: the largest scale for this island, so the
@@ -351,6 +351,53 @@ export function MockMap() {
           <img className={c.mapImage} src={view.src} alt="" width={460} height={430} draggable={false} />
         </div>
       </Panel>
+    </Frame>
+  );
+}
+
+// ---- The line: thrown, and opening into an answer -------------------------------------------------------------
+
+/**
+ * Thrown: the line comes off the top, flies down as Blink and sticks to the bottom, black at first, then pink
+ * (flyIsland in app/src/main/index.ts; .stage.tucked and @keyframes line-pink in island.css). It loops in CSS.
+ */
+export function MockThrow() {
+  return (
+    <div className={c.throwScene}>
+      <span className={`${c.throwLine} ${c.throwTop}`} />
+      <span className={c.throwBall}>
+        <svg viewBox="0 0 40 30" aria-hidden="true">
+          <path fill="#fff" d="M10.7 12C10.7 10.62 12.18 9.5 14 9.5S17.3 10.62 17.3 12 15.82 14.5 14 14.5 10.7 13.38 10.7 12Z" />
+          <path fill="#fff" d="M22.7 12C22.7 10.62 24.18 9.5 26 9.5S29.3 10.62 29.3 12 27.82 14.5 26 14.5 22.7 13.38 22.7 12Z" />
+          <path fill="#fff" d="M17.4 19.6C17.4 20.43 18.56 21.1 20 21.1S22.6 20.43 22.6 19.6C22.6 19.6 21.44 20.1 20 20.1S17.4 19.6 17.4 19.6Z" />
+        </svg>
+      </span>
+      <span className={`${c.throwLine} ${c.throwBottom}`} />
+    </div>
+  );
+}
+
+/**
+ * A finished agent's long answer: the line has grown into a small window and shows it (AnswerView in
+ * app/src/renderer/src/island/Views.tsx: mode 'answer', 460 px wide, radius 22).
+ */
+export function MockAnswer({
+  project = "helo-win",
+  took = "2m 14s",
+  answer = "Fixed the login bug in auth.ts. The token was read before it was saved, so the first request after signing in failed. All 42 tests pass now.",
+}: { project?: string; took?: string; answer?: string }) {
+  return (
+    <Frame mode="answer" size={{ w: [460, 340], h: [130, 150], bp: 640 }} max="2px">
+      <div className={c.answer}>
+        <div className={c.answerHead}>
+          <span className={`${s.appIcon} ${s.kindDone}`}>
+            <Icon name="check" size={17} />
+          </span>
+          <span className={`${s.bannerTitle} ${c.answerTitle}`}>Finished in {project} · {took}</span>
+          <span className={c.answerTime}>now</span>
+        </div>
+        <p className={c.answerText}>{answer}</p>
+      </div>
     </Frame>
   );
 }

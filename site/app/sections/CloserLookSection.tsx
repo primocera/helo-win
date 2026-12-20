@@ -17,9 +17,12 @@
 // - Coding agents: Agents in Panel.tsx (sessions, moods, rings, the Claude/Codex pick); parseUsage in
 //   app/src/main/agents.ts; app/src/main/codex-usage.ts.
 // - Work map: the Map tab (WorkMap.tsx in the app), drawn by the same code as the work map section (lib/map).
+// - Throw the line: flyIsland in app/src/main/index.ts (top or bottom only); state.flying shows Blink alone (App.tsx);
+//   the line turns pink half a second after it settles (@keyframes line-pink in island.css).
+// - Answers from the line: eventBanner (answer, over 120 characters) in app/src/main/format.ts; AnswerView in Views.tsx.
 import { useEffect, useState, type ReactNode } from "react";
 import { Desktop } from "./IslandMocks";
-import { MockAgents, MockCalendar, MockGlance, MockHud, MockLyricLine, MockMap, MockMusic, MockResting } from "./CloserLookMocks";
+import { MockAgents, MockAnswer, MockCalendar, MockGlance, MockHud, MockLyricLine, MockMap, MockMusic, MockResting, MockThrow } from "./CloserLookMocks";
 import shared from "./shared.module.css";
 import styles from "./CloserLookSection.module.css";
 
@@ -73,6 +76,18 @@ const ITEMS: Item[] = [
     title: "Work map",
     picture: "The island open on the work map: Claude in the centre, joined to the stations it is using, which light up as it works.",
     mock: <MockMap />,
+  },
+  {
+    id: "throw",
+    title: "Throw the line",
+    picture: "The line comes off the top of the screen, flies down as Blink and sticks to the bottom, black at first, then pink.",
+    mock: <MockThrow />,
+  },
+  {
+    id: "answer",
+    title: "Answers from the line",
+    picture: "The line grown into a small window: Finished in helo-win, 2 minutes 14 seconds, and the agent's answer below it.",
+    mock: <MockAnswer />,
   },
 ];
 

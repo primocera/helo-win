@@ -71,6 +71,9 @@
   .reply-where { font-size: 12px; color: #8e8a9b; }
   .reply-done { margin-left: auto; font-size: 11px; font-weight: 600; color: #30d158; }
   .reply-text { font-size: 15px; line-height: 1.45; color: #e9e6ef; white-space: pre-wrap; }
+  /* ?embed: inside the landing page tile. Only the line, on the tile's colour. */
+  .embed body { background: #0e0e10; }
+  .embed .stage, .embed .bar { display: none; }
   #insets {
     position: fixed; top: 0; left: 0; visibility: hidden; pointer-events: none;
     padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
@@ -104,6 +107,9 @@
 (() => {
   const canvas = document.getElementById('c');
   const ctx = canvas.getContext('2d');
+  // ?embed: shown inside the landing page. Like the app, it sticks only to the top or bottom, and it plays on its own.
+  const EMBED = new URLSearchParams(location.search).has('embed');
+  if (EMBED) document.documentElement.classList.add('embed');
   const ACCENT = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#ff8fb4';
 
   // ---- sizes -------------------------------------------------------------------------------
@@ -417,7 +423,9 @@
         if (body.py[i] < minY()) T = true;
         if (body.py[i] > maxY()) B = true;
       }
-      test('left', L, -after.vx); test('right', R, after.vx); test('top', T, -after.vy); test('bottom', B, after.vy);
+      if (!EMBED) { test('left', L, -after.vx); test('right', R, after.vx); }
+      test('top', T, -after.vy); test('bottom', B, after.vy);
+      if (EMBED && !best && (L || R)) { clampWalls(0.5); keepDent(0.3); } // the sides only bounce it, like in the app
       if (best && (best.vn > SPLAT_SPEED || body.homing)) {
         clampWalls(0.0);
         splat(best.edge, after, Math.max(best.vn, 260));
@@ -449,7 +457,7 @@
     const d = [
       { x: -1, y: 0, dist: c.cx - minX() }, { x: 1, y: 0, dist: maxX() - c.cx },
       { x: 0, y: -1, dist: c.cy - minY() }, { x: 0, y: 1, dist: maxY() - c.cy },
-    ].sort((a, b) => a.dist - b.dist)[0];
+    ].filter((w) => !EMBED || w.y !== 0).sort((a, b) => a.dist - b.dist)[0];
     return { x: d.x * 1100, y: d.y * 1100 };
   }
 
@@ -643,7 +651,7 @@
     replyEl.style.visibility = '';
     const from = lineBox(), to = cardBox(h);
     replyOpen = true; body.hidden = true;
-    playDone();
+    if (!EMBED) playDone();
     try { navigator.vibrate && navigator.vibrate([10, 40, 10]); } catch (e) { /* not allowed here */ }
     anim && anim.cancel();
     anim = replyEl.animate([css(from, ACCENT), css(to, '#000')], { duration: 420, easing: 'cubic-bezier(.2, 1.3, .35, 1)', fill: 'forwards' });
@@ -669,6 +677,22 @@
   }
   replyEl.addEventListener('click', closeReply);
   document.getElementById('answer').addEventListener('click', openReply);
+
+  // In the landing page it plays by itself (a throw, then an answer) until someone takes hold of it.
+  if (EMBED) {
+    let touched = -1e9, turn = 0;
+    canvas.addEventListener('pointerdown', () => { touched = performance.now(); }, true);
+    setInterval(() => {
+      if (document.hidden || performance.now() - touched < 8000 || body.mode !== 'dock' || replyOpen || finger.id !== null) return;
+      if (turn++ % 2 === 0) {
+        const down = body.dock.edge === 'top';
+        body.target = SHAPE.ball; body.restRate = 12; body.ink = 1;
+        launch((Math.random() * 2 - 1) * 420, down ? 1500 : -1500);
+      } else {
+        openReply();
+      }
+    }, 4300);
+  }
 
   // The app's done sound: two sine notes (E5, then B5 0.13 s later).
   function playDone() {

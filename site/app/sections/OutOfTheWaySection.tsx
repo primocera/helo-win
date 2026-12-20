@@ -25,7 +25,7 @@ const STEPS = [
   "A window reaches under it.",
   "It steps back to a line. The tab below still takes the click.",
   "Claude is working: the line takes your accent colour.",
-  "Finished. The banner grows out of the line.",
+  "Finished. The answer grows out of the line.",
   "Then it is a line again.",
 ];
 
