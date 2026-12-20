@@ -4,6 +4,8 @@
 // alone and Blink's sleigh flies past. The drawing and physics are ported from the approved prototype,
 // site/public/festive-test.html; changes from it are noted where they are made.
 import type { FestiveMessage } from '../../../shared/types';
+import { SnowField, driftProfile } from './snowfield';
+import { SnowLayer } from './snowlayer';
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -20,18 +22,45 @@ const ease = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const COL = 3; // snow piles are columns this wide
 /** On a desktop the prototype's phone scale is not needed: things are drawn at their own size. */
 const S = 1;
-/** The settled layer stays thin, like the reference. */
-const MAX_GROUND = 12;
-const MAX_LEDGE = 9;
+/**
+ * Snow builds up into real drifts: up to a few hundred pixels on the taskbar's edge (less on a short
+ * screen) and a good cornice on the window in front. Each landing flake stands for this much snow.
+ */
+const groundCap = () => clamp(Math.round(H * 0.28), 60, 300);
+const ledgeCap = (y: number) => clamp(Math.round(y * 0.5), 10, 56);
+const GROUND_GAIN = 5;
+const LEDGE_GAIN = 3.5;
+/** Snow slides wherever a slope is steeper than this (height difference between neighbouring columns): about 36 degrees. */
+const REPOSE = 2.2;
+/** The thin layer the bulldozer's blade leaves behind. */
+const FLOOR = 2;
 let W = 0, H = 0, dpr = 1, groundY = 0;
-let gh = new Float32Array(0); // snow on the taskbar's top edge, per column
+/** The wind blows mostly one way all session, so drifts pile up at that end and cornices hang off it. */
+const lee = Math.random() < 0.5 ? 1 : -1;
+const groundPh = [rand(0, 6.3), rand(0, 6.3), rand(0, 6.3)];
+const ledgePh = [rand(0, 6.3), rand(0, 6.3), rand(0, 6.3)];
+const groundProfile = (n: number) => driftProfile(n, COL, lee, groundPh, 0.55);
+const ground = new SnowField(0, COL, 60);
+let groundLayer: SnowLayer | null = null;
+/** Last frame's avalanche moved snow: keep drawing until the piles have settled. */
+let sliding = false;
 
 /** The island's pill (null while hidden). Snow lies on it only when there is room above it. */
 let isl: { x0: number; x1: number; y: number; h: number } | null = null;
 let cap = new Float32Array(0);
 /** The top edge of the window in front, and the snow on it. */
 let ledge: { x0: number; x1: number; y: number } | null = null;
-let lh = new Float32Array(0);
+let ledgeField: SnowField | null = null;
+let ledgeLayer: SnowLayer | null = null;
+/** Snow that slid off a ledge end, waiting to fall as a clump. */
+const ledgeOff = { l: 0, r: 0 };
+
+function makeGroundLayer() {
+  groundLayer = W > 0 && ground.n ? new SnowLayer(ground, 0, groundY, ground.n * COL, 'ground', lee, dpr) : null;
+}
+function makeLedgeLayer() {
+  ledgeLayer = ledge && ledgeField ? new SnowLayer(ledgeField, ledge.x0, ledge.y, ledge.x0 + ledgeField.n * COL, 'ledge', lee, dpr) : null;
+}
 
 function resize() {
   dpr = Math.min(window.devicePixelRatio || 1, 3);
@@ -40,21 +69,26 @@ function resize() {
   canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
   if (!groundY) groundY = H;
   const n = Math.ceil(W / COL) + 1;
-  if (n !== gh.length) {
-    const old = gh; gh = new Float32Array(n);
-    for (let i = 0; i < n; i++) gh[i] = old.length ? old[Math.min(old.length - 1, Math.floor(i * old.length / n))] : 0;
+  if (n !== ground.n) {
+    const first = ground.n === 0;
+    ground.resample(n, groundProfile(n));
+    if (first) {
+      // It has been snowing for a while already: a first layer, uneven like the drifts it will become.
+      for (let i = 0; i < n; i++) ground.h[i] = 20 * ground.profile[i] * rand(0.85, 1.1);
+    }
   }
+  ground.cap = groundCap();
+  makeGroundLayer();
+  makeLedgeLayer();
   makeIcicles();
   if (changed) makeFrost();
   dirty = true;
 }
 
-const hAt = (x: number) => gh[clamp(Math.floor(x / COL), 0, gh.length - 1)] || 0;
-const surf = (x: number) => groundY - hAt(x) * 0.6; // where things standing in the snow rest
-function addGround(x: number, amt: number) {
-  const i = Math.floor(x / COL), wts = [0.1, 0.2, 0.4, 0.2, 0.1];
-  for (let j = -2; j <= 2; j++) { const k = i + j; if (k >= 0 && k < gh.length) gh[k] = Math.min(MAX_GROUND * S, gh[k] + amt * wts[j + 2]); }
-}
+const hAt = (x: number) => ground.heightAt(x);
+/** Where things standing in the snow rest: on top of it, sunk in a little. */
+const surf = (x: number) => groundY - ground.heightNear(x, 6) + Math.min(3, ground.heightAt(x) * 0.3);
+const ledgeAt = (x: number) => (ledge && ledgeField ? ledgeField.heightAt(x - ledge.x0) : 0);
 
 // The island: a flat top while it sits at the screen's edge, rounded ends while it floats.
 const capRoom = () => Boolean(isl && isl.y > 10 && isl.x1 - isl.x0 > 20);
@@ -71,11 +105,6 @@ function addCap(x: number, amt: number) {
   const i = Math.floor((x - isl!.x0) / COL);
   for (let j = -1; j <= 1; j++) { const k = i + j; if (k >= 0 && k < cap.length) cap[k] = Math.min(7, cap[k] + amt * (j ? 0.25 : 0.5)); }
 }
-function addLedge(x: number, amt: number) {
-  const i = Math.floor((x - ledge!.x0) / COL), wts = [0.15, 0.2, 0.3, 0.2, 0.15];
-  for (let j = -2; j <= 2; j++) { const k = i + j; if (k >= 0 && k < lh.length) lh[k] = Math.min(MAX_LEDGE, lh[k] + amt * wts[j + 2]); }
-}
-const ledgeAt = (x: number) => lh[clamp(Math.floor((x - ledge!.x0) / COL), 0, lh.length - 1)] || 0;
 function relax(a: Float32Array, slope: number, rate: number) {
   for (let i = 0; i < a.length - 1; i++) {
     const d = a[i] - a[i + 1];
@@ -83,33 +112,46 @@ function relax(a: Float32Array, slope: number, rate: number) {
   }
 }
 
-/** Snow that was lying on something that moved or went away falls off as loose bits. */
+/** A clump of snow falls from (x, y); it carries `amt` of snow (an area) and adds it to the pile where it lands. */
+function clump(x: number, y: number, vx: number, vy: number, amt: number) {
+  if (bits.length > 1200) { ground.add(clamp(x, 0, W - 1), amt, 3); return; }
+  bits.push({ x, y, vx, vy, r: clamp(Math.sqrt(amt) * 0.32, 1, 5.5), amt });
+}
+
+/** Snow that was lying on something that moved or went away falls off as clumps, and lands on the ground. */
 function spill(heights: Float32Array, x0: number, topAt: (x: number) => number, spread: number) {
-  for (let i = 0; i < heights.length; i++) {
-    const amt = heights[i];
+  for (let i = 0; i < heights.length; i += 3) {
+    let amt = 0, top = 0;
+    for (let j = i; j < Math.min(heights.length, i + 3); j++) { amt += heights[j]; top = Math.max(top, heights[j]); }
     if (amt < 0.4) continue;
-    const x = x0 + (i + 0.5) * COL;
-    for (let k = 0; k < Math.min(3, Math.round(amt / 2.5) + (Math.random() < 0.5 ? 1 : 0)); k++) {
-      if (bits.length > 900) break;
-      bits.push({ x: x + rand(-1, 1), y: topAt(x) - rand(0, amt), vx: rand(-spread, spread), vy: -rand(0, 90), r: rand(1, 2.2) });
-    }
+    amt *= COL;
+    const x = x0 + (i + 1.5) * COL;
+    // Deep snow breaks into several clumps.
+    const parts = clamp(Math.round(amt / 120), 1, 4);
+    for (let k = 0; k < parts; k++) clump(x + rand(-2, 2), topAt(x) - rand(0, top), rand(-spread, spread), -rand(0, 90), amt / parts);
   }
   heights.fill(0);
 }
 
 // ---- things in the scene -----------------------------------------------------------------------
 interface Flake { x: number; y: number; r: number; vy: number; vx: number; ph: number; fr: number; sw: number }
-interface Bit { x: number; y: number; vx: number; vy: number; r: number }
-interface Ball { x: number; y: number; r: number; vx: number; vy: number; rot: number }
+/** Loose snow in the air. `amt` is the snow it carries back to the pile (none for a puff of powder). */
+interface Bit { x: number; y: number; vx: number; vy: number; r: number; amt: number }
+/** A snowball (a snowman's broken body): it settles and melts back into the pile, `amt` of snow left in it. */
+interface Ball { x: number; y: number; r: number; r0: number; vx: number; vy: number; rot: number; amt: number; amt0: number }
 interface Debris { kind: 'carrot' | 'stick' | 'coal'; x: number; y: number; vx: number; vy: number; rot: number; vr: number }
 interface Puff { x: number; y: number; vx: number; age: number; r: number }
 interface Spark { x: number; y: number; vx: number; vy: number; age: number; life: number; c: string; r: number; star: boolean }
 interface Drip { x: number; y: number; vy: number }
-interface Snowman { x: number; t: number; face: number }
+/** `sc` is its size (from the snow there was); `need` the snow it is made of, `snow` how much is dug so far. */
+interface Snowman { x: number; t: number; face: number; sc: number; need: number; snow: number }
+/** `carry` is the snow in the heap in front of the blade (an area): all of it scooped up off the ground. */
 interface Plow { dir: number; x: number; carry: number; mh: number; mw: number; t: number; dist: number; shook: boolean }
 interface Yeti { x: number; dir: number; state: 'wait' | 'in' | 'raise' | 'slam' | 'cheer' | 'out'; t: number; target: Snowman; walk: number; arms: number; hop: number }
 interface Sleigh { t: number; dur: number }
+interface Twinkle { x: number; onLedge: boolean; age: number }
 
+const twinkles: Twinkle[] = [];
 const flakes: Flake[] = [], bits: Bit[] = [], balls: Ball[] = [], debris: Debris[] = [], puffs: Puff[] = [], sparks: Spark[] = [], drips: Drip[] = [], snowmen: Snowman[] = [];
 let snowing = true, plow: Plow | null = null, plowDir = 1, yeti: Yeti | null = null, sleigh: Sleigh | null = null, shakeT = 0;
 let T = 0;
@@ -210,29 +252,55 @@ function wipeFrost(x0: number, y0: number, x1: number, y1: number) {
 }
 
 // ---- snowmen -------------------------------------------------------------------------------------
-function buildSnowman(xIn: number, instant = false): Snowman | null {
-  const x = clamp(xIn, 34, W - 34);
-  if (snowmen.length >= 6 || snowmen.some((m) => Math.abs(m.x - x) < 34 * S)) return null;
-  const m = { x, t: instant ? 1.6 : 0, face: Math.random() < 0.5 ? -1 : 1 };
+// A snowman is rolled from the snow where it stands: the bigger the pile, the bigger the snowman, and
+// with too little snow there is none. Its three balls (radii 13, 10 and 7.5 at size 1) take this much.
+const SNOWMAN_SNOW = Math.PI * (13 * 13 + 10 * 10 + 7.5 * 7.5);
+/** The hollow it digs reaches this far either side of it. */
+const digRadius = (sc: number) => 26 + 24 * sc;
+function snowmanSize(x: number): number {
+  // Half of the snow within reach goes into it, the rest stays as the hollow's rim.
+  const avail = ground.available(x, digRadius(1.2), FLOOR);
+  return Math.min(1.6, Math.sqrt(avail * 0.5 / SNOWMAN_SNOW));
+}
+function buildSnowman(xIn: number): Snowman | null {
+  const x = clamp(xIn, 40, W - 40);
+  if (snowmen.length >= 6 || snowmen.some((m) => Math.abs(m.x - x) < 26 * (m.sc + 1))) return null;
+  const sc = snowmanSize(x);
+  if (sc < 0.5) return null;
+  const m: Snowman = { x, t: 0, face: Math.random() < 0.5 ? -1 : 1, sc, need: SNOWMAN_SNOW * sc * sc, snow: 0 };
   snowmen.push(m);
-  // The snow it is rolled from comes off the ground around it.
-  for (let i = Math.floor((x - 32) / COL); i <= Math.floor((x + 32) / COL); i++) if (i >= 0 && i < gh.length) gh[i] = Math.max(1, gh[i] * 0.55);
   return m;
 }
+/** Tries a few places and builds where there is the most snow. Null when there is too little anywhere. */
+function buildBest(x0: number, x1: number): Snowman | null {
+  let best = -1, bx = 0;
+  for (let k = 0; k < 14; k++) {
+    const x = rand(x0, x1);
+    if (snowmen.some((m) => Math.abs(m.x - x) < 26 * (m.sc + 1.2))) continue;
+    const s = snowmanSize(x);
+    if (s > best) { best = s; bx = x; }
+  }
+  return best >= 0.5 ? buildSnowman(bx) : null;
+}
+/** Smashed or knocked over: its snow flies off as snowballs and clumps, and goes back into the pile. */
 function burst(m: Snowman, dir: number, power: number) {
   const i = snowmen.indexOf(m);
   if (i < 0) return;
   snowmen.splice(i, 1);
-  const gy = surf(m.x);
-  for (const [y, r] of [[-15, 13], [-38, 10], [-54, 7.5]]) {
-    balls.push({ x: m.x + rand(-3, 3), y: gy + y * S, r: r * S, vx: dir * power * rand(0.35, 1) + rand(-40, 40), vy: -rand(0.3, 1) * power * 0.9, rot: 0 });
+  const gy = surf(m.x), sc = m.sc * Math.min(1, ease(m.t / 0.65) + 0.3);
+  const snow = m.snow;
+  const parts: [number, number][] = [[-15, 13], [-38, 10], [-54, 7.5]];
+  const r2 = parts.reduce((a, [, r]) => a + r * r, 0);
+  for (const [y, r] of parts) {
+    const amt = snow * 0.6 * (r * r) / r2;
+    balls.push({ x: m.x + rand(-3, 3), y: gy + y * sc, r: r * sc, r0: r * sc, vx: dir * power * rand(0.35, 1) + rand(-40, 40), vy: -rand(0.3, 1) * power * 0.9, rot: 0, amt, amt0: amt });
   }
-  debris.push({ kind: 'carrot', x: m.x, y: gy - 53 * S, vx: dir * power * rand(0.6, 1.3), vy: -power * rand(0.8, 1.4), rot: 0, vr: rand(-14, 14) });
+  debris.push({ kind: 'carrot', x: m.x, y: gy - 53 * sc, vx: dir * power * rand(0.6, 1.3), vy: -power * rand(0.8, 1.4), rot: 0, vr: rand(-14, 14) });
   for (let k = 0; k < 2; k++) {
-    debris.push({ kind: 'stick', x: m.x + (k ? 12 : -12), y: gy - 42 * S, vx: dir * power * rand(0.2, 0.9) + rand(-60, 60), vy: -power * rand(0.5, 1.1), rot: rand(0, 3), vr: rand(-10, 10) });
-    debris.push({ kind: 'coal', x: m.x + (k ? 3 : -3), y: gy - 56 * S, vx: rand(-90, 90), vy: -power * rand(0.4, 1), rot: 0, vr: 0 });
+    debris.push({ kind: 'stick', x: m.x + (k ? 12 : -12) * sc, y: gy - 42 * sc, vx: dir * power * rand(0.2, 0.9) + rand(-60, 60), vy: -power * rand(0.5, 1.1), rot: rand(0, 3), vr: rand(-10, 10) });
+    debris.push({ kind: 'coal', x: m.x + (k ? 3 : -3), y: gy - 56 * sc, vx: rand(-90, 90), vy: -power * rand(0.4, 1), rot: 0, vr: 0 });
   }
-  for (let k = 0; k < 22; k++) bits.push({ x: m.x + rand(-12, 12), y: gy - rand(5, 55) * S, vx: dir * rand(20, 180) + rand(-80, 80), vy: -rand(60, 320), r: rand(1, 2.6) });
+  for (let k = 0; k < 22; k++) clump(m.x + rand(-12, 12) * sc, gy - rand(5, 55) * sc, dir * rand(20, 180) + rand(-80, 80), -rand(60, 320), snow * 0.4 / 22);
 }
 
 // ---- the pointer: it wipes the frost and stirs the snow it passes (the window itself takes no clicks) --
@@ -253,7 +321,8 @@ function update(h: number) {
   // Falling snow.
   const want = snowing ? flakeTarget() : 0;
   if (flakes.length < want) for (let k = 0; k < 3 && flakes.length < want; k++) flakes.push(newFlake(null));
-  const wind = Math.sin(T * 0.21) * 8;
+  // A gusty wind that mostly blows one way (toward the leeward end, where the drifts build).
+  const wind = Math.sin(T * 0.21) * 8 + lee * 9;
   const capOn = capRoom();
   for (let k = flakes.length - 1; k >= 0; k--) {
     const f = flakes[k], py = f.y;
@@ -266,28 +335,68 @@ function update(h: number) {
       const s = islandTop(f.x) - capAt(f.x);
       if (f.y >= s && py < s + 8) { addCap(f.x, f.r * 0.9); landed = true; }
     }
-    if (!landed && ledge && f.x > ledge.x0 && f.x < ledge.x1) {
+    if (!landed && ledge && ledgeField && f.x > ledge.x0 && f.x < ledge.x1) {
       const s = ledge.y - ledgeAt(f.x);
-      if (f.y >= s && py < s + 8) { addLedge(f.x, f.r * 1.2); landed = true; }
+      if (f.y >= s && py < s + 10) { ledgeField.deposit(f.x - ledge.x0, f.r * LEDGE_GAIN * rand(0.6, 1.4)); landed = true; }
     }
-    if (!landed && f.y >= groundY - hAt(f.x)) { addGround(f.x, f.r * 1.2); landed = true; }
+    if (!landed && f.y >= groundY - hAt(f.x)) { if (f.x >= 0 && f.x < W) ground.deposit(f.x, f.r * GROUND_GAIN * rand(0.6, 1.4)); landed = true; }
     if (landed || f.y > H + 10) { if (snowing && flakes.length <= want) newFlake(f); else flakes.splice(k, 1); }
   }
-  for (let p = 0; p < 4; p++) relax(gh, 0.45, 0.35); // settles flat
-  if (lh.length) { relax(lh, 0.45, 0.35); relax(lh, 0.45, 0.35); }
+
+  updatePlow(h);
+
+  // Snowmen being built dig their snow out of the pile, a little each frame, leaving a hollow.
+  for (const m of snowmen) {
+    m.t += h;
+    if (m.snow < m.need - 0.5) {
+      const take = Math.min(m.need - m.snow, m.need * h / 0.9);
+      const got = ground.dig(m.x, digRadius(m.sc), take, FLOOR);
+      m.snow += got;
+      if (got < take * 0.3) m.need = m.snow; // the pile ran out: it stays as it is
+    }
+  }
+
+  // Avalanches: snow slides off slopes steeper than its angle of repose. Never through the bulldozer's
+  // blade, and off the ends of the window's top edge (the leeward end holds a cornice before it lets go).
+  let moved = 0;
+  const barrier = plow ? Math.floor((plow.x + plow.dir * 47 * S) / COL) - (plow.dir > 0 ? 0 : 1) : -1;
+  // While the bulldozer heads for an edge, snow piled against that edge pours off the screen.
+  const openL = plow && plow.dir < 0 ? 12 : null, openR = plow && plow.dir > 0 ? 12 : null;
+  for (let p = 0; p < (plow ? 4 : 2); p++) moved += ground.relax(REPOSE, 0.5, p % 2 === 1, barrier, openL, openR).moved;
+  ground.smooth(0.035, barrier);
+  ledgeField?.smooth(0.035);
+  if (ledge && ledgeField) {
+    const c = ledgeField.cap, holdLee = c * 0.7, holdWind = Math.min(8, c * 0.3);
+    for (let p = 0; p < 2; p++) {
+      const r = ledgeField.relax(REPOSE, 0.5, p === 1, -1, lee < 0 ? holdLee : holdWind, lee > 0 ? holdLee : holdWind);
+      moved += r.moved; ledgeOff.l += r.offL; ledgeOff.r += r.offR;
+    }
+    // What slid off an end falls as a clump once there is enough of it.
+    for (const side of [-1, 1]) {
+      const amt = side < 0 ? ledgeOff.l : ledgeOff.r;
+      if (amt < 40) continue;
+      const x = side < 0 ? ledge.x0 - 3 : ledge.x1 + 3;
+      clump(x, ledge.y - ledgeAt(side < 0 ? ledge.x0 + 1 : ledge.x1 - 1) * 0.6, side * rand(15, 60), rand(-20, 10), amt);
+      if (side < 0) ledgeOff.l = 0; else ledgeOff.r = 0;
+    }
+  }
+  sliding = moved > 0.05;
   if (cap.length) { relax(cap, 0.5, 0.3); relax(cap, 0.5, 0.3); }
+  if (Math.random() < h * 0.5) { ground.coverTracks(5); ledgeField?.coverTracks(5); }
 
   // Loose snow, snowballs and the bits of snowmen.
   for (let k = bits.length - 1; k >= 0; k--) {
     const b = bits[k];
     b.vy += 800 * h; b.x += b.vx * h; b.y += b.vy * h;
-    if (b.vy > 0 && b.y >= groundY - hAt(b.x)) { if (b.x > 0 && b.x < W) addGround(b.x, b.r * 2); bits.splice(k, 1); }
+    if (b.vy > 0 && b.y >= groundY - hAt(b.x)) { if (b.x > 0 && b.x < W && b.amt > 0) ground.add(b.x, b.amt, 3 + Math.ceil(b.r / COL)); /* lands soft, as a rounded lump */ bits.splice(k, 1); }
     else if (b.y > H || b.x < -20 || b.x > W + 20) bits.splice(k, 1);
   }
   const fall = (o: { x: number; y: number; vx: number; vy: number }, r: number, bounce: number) => {
     o.vy += 1100 * h; o.x += o.vx * h; o.y += o.vy * h;
     const gy = surf(o.x) - r;
     if (o.y > gy) {
+      // Resting on snow that is building up or sliding away: follow the surface without bouncing.
+      if (o.vy >= 0 && o.y - gy < 6 && Math.abs(o.vy) < 140) { o.y = gy; o.vy = 0; o.vx *= Math.exp(-3 * h); return true; }
       o.y = gy;
       if (o.vy > 140) o.vy *= -bounce; else o.vy = 0;
       o.vx *= Math.exp(-3 * h);
@@ -298,9 +407,17 @@ function update(h: number) {
   for (let k = balls.length - 1; k >= 0; k--) {
     const b = balls[k];
     fall(b, b.r * 0.9, 0.3);
-    b.rot += b.vx * h / b.r;
-    // Unlike the prototype, snowballs that come to rest melt away after a while, so nothing piles up for good.
-    if (b.x < -60 || b.x > W + 60 || (b.vy === 0 && Math.abs(b.vx) < 2 && (b.r -= h * 0.4) < 2)) balls.splice(k, 1);
+    b.rot += b.vx * h / Math.max(1, b.r);
+    if (b.x < -60 || b.x > W + 60) { balls.splice(k, 1); continue; }
+    // A snowball that comes to rest slumps back into the pile, its snow going in where it lies.
+    if (b.vy === 0 && Math.abs(b.vx) < 2) {
+      const t = Math.min(b.amt, b.amt0 * h / 2.5);
+      b.amt -= t;
+      const x = clamp(b.x, 0, W - 1);
+      ground.add(x, t, 2 + Math.ceil(b.r / COL));
+      b.r = b.r0 * Math.sqrt(Math.max(0, b.amt) / Math.max(1e-6, b.amt0));
+      if (b.amt <= b.amt0 * 0.05) { ground.add(x, b.amt, 2); balls.splice(k, 1); }
+    }
   }
   for (let k = debris.length - 1; k >= 0; k--) {
     const d = debris[k];
@@ -308,13 +425,18 @@ function update(h: number) {
     d.rot += d.vr * h;
     if (d.x < -60 || d.x > W + 60) debris.splice(k, 1);
   }
-  for (const m of snowmen) m.t += h;
+  // A few glints twinkle on the snow's surface.
+  if (twinkles.length < 6 && Math.random() < h * 3) {
+    const onLedge = Boolean(ledge && ledgeField && Math.random() < 0.3);
+    const x = onLedge ? rand(ledge!.x0, ledge!.x1) : rand(0, W);
+    if ((onLedge ? ledgeAt(x) : hAt(x)) > 6) twinkles.push({ x, onLedge, age: 0 });
+  }
+  for (let k = twinkles.length - 1; k >= 0; k--) if ((twinkles[k].age += h) > 0.8) twinkles.splice(k, 1);
   for (let k = puffs.length - 1; k >= 0; k--) { const p = puffs[k]; p.age += h; p.x += p.vx * h; p.y -= (22 + p.age * 8) * h; if (p.age > 1.4) puffs.splice(k, 1); }
   for (let k = sparks.length - 1; k >= 0; k--) { const p = sparks[k]; p.age += h; p.x += p.vx * h; p.y += p.vy * h; p.vy += 12 * h; if (p.age > p.life) sparks.splice(k, 1); }
   for (let k = drips.length - 1; k >= 0; k--) { const p = drips[k]; p.vy += 900 * h; p.y += p.vy * h; if (p.y > groundY - hAt(p.x)) drips.splice(k, 1); }
   shakeT = Math.max(0, shakeT - h);
 
-  updatePlow(h);
   updateYeti(h);
   updateSleigh(h);
 
@@ -336,12 +458,19 @@ function update(h: number) {
 
 /** Anything moving right now. When nothing is, the window stops drawing until something changes. */
 function busy() {
-  return flakes.length > 0 || bits.length > 0 || balls.some((b) => b.vy !== 0 || Math.abs(b.vx) > 0.5) || debris.some((d) => d.vy !== 0)
+  return flakes.length > 0 || bits.length > 0 || balls.length > 0 || debris.some((d) => d.vy !== 0)
     || puffs.length > 0 || sparks.length > 0 || drips.length > 0 || Boolean(plow || yeti || sleigh) || snowmen.some((m) => m.t < 1.7)
-    || iceLevel !== iceTarget || shakeT > 0;
+    || iceLevel !== iceTarget || shakeT > 0 || sliding || ground.dirty || Boolean(ledgeField?.dirty);
 }
 
 // ---- Blink's bulldozer ------------------------------------------------------------------------------
+// It scoops the real snow: everything above a thin layer in the blade's path goes into the heap in
+// front of it, and a scraped track is left behind. A heap bigger than the blade can hold rolls on
+// ahead of it as a bow wave in the pile (to be scooped again), a little spills back over the blade,
+// and at the screen's edge the whole lot is pushed off.
+/** The most snow the heap in front of the blade holds (about a 100 px mound); the rest rolls on ahead. */
+const HEAP_MAX = 12000;
+const BLADE = 47; // from the bulldozer's middle to the blade's front edge
 function startPlow() {
   if (plow) return;
   const dir = plowDir; plowDir = -plowDir;
@@ -352,58 +481,126 @@ function updatePlow(h: number) {
   if (!p) return;
   p.t += h;
   const sp = 86 * S, dir = p.dir;
-  const oldF = p.x + dir * 47 * S;
+  const oldF = p.x + dir * BLADE * S;
   p.x += dir * sp * h; p.dist += sp * h;
-  const nf = p.x + dir * 47 * S;
-  const i0 = Math.floor(Math.min(oldF, nf) / COL), i1 = Math.floor(Math.max(oldF, nf) / COL);
-  for (let i = i0; i <= i1; i++) if (i >= 0 && i < gh.length && gh[i] > 0.6) { p.carry += gh[i] - 0.6; gh[i] = 0.6; }
-  p.mh = Math.min(30 * S, p.carry > 0 ? 3 + Math.sqrt(p.carry * COL) * 0.55 : 0);
-  const mw = 10 + p.mh * 1.7;
-  p.mw = mw;
+  const nf = p.x + dir * BLADE * S;
+  // The blade's path, and the back half of the heap: snow there is in the heap now (a drift ahead
+  // slumps onto it, down its slope of repose, and joins it).
+  const reach = nf + dir * p.mw * 0.5;
+  const i0 = Math.floor(Math.min(oldF, reach) / COL), i1 = Math.floor(Math.max(oldF, reach) / COL);
+  if (i1 >= 0 && i0 < ground.n) p.carry += ground.take(i0, i1, FLOOR);
   const gy = groundY - 1;
-  if (p.carry > 40 && Math.random() < h * 14) {
-    bits.push({ x: nf + dir * mw * rand(0.2, 0.6), y: gy - p.mh * rand(0.7, 1), vx: dir * rand(50, 170), vy: -rand(90, 230), r: rand(1, 2.4) });
+  const heapH = () => Math.min(105, p.carry > 1 ? Math.sqrt(p.carry / 1.15) : 0);
+  p.mh = heapH();
+  p.mw = 12 + p.mh * 1.5;
+  // Snowballs in its way go into the heap.
+  for (let k = balls.length - 1; k >= 0; k--) {
+    const b = balls[k];
+    if ((b.x - p.x) * dir > 0 && (b.x - (nf + dir * p.mw * 0.6)) * dir < b.r && b.y > gy - p.mh - 24) { p.carry += b.amt; balls.splice(k, 1); }
   }
-  // Halfway across, its rumble shakes the snow off the island and the window in front (desktop only).
-  if (!p.shook && (dir > 0 ? p.x > W / 2 : p.x < W / 2)) {
+  // Too much to hold: the rest rolls on ahead as a low bow wave in the pile (no higher than the heap),
+  // and what does not fit there is shoved aside, out of the way, like a real plough's windrow.
+  if (p.carry > HEAP_MAX) {
+    let left = p.carry - HEAP_MAX;
+    // A ramp: highest just ahead of the heap, lower further on.
+    for (let k = 0; k < 8 && left > 1; k++) {
+      const fx = nf + dir * (p.mw * 0.8 + k * 12);
+      if (fx >= 0 && fx < W) left = ground.add(fx, left, 5, p.mh * (0.75 - k * 0.085));
+    }
+    p.carry = HEAP_MAX;
+    if (left > 30 && Math.random() < h * 8) {
+      for (let k = 0; k < 3; k++) bits.push({ x: nf + dir * p.mw * rand(0.1, 0.5), y: gy - p.mh * rand(0.6, 1), vx: dir * rand(10, 80), vy: -rand(120, 260), r: rand(1, 2.2), amt: 0 });
+    }
+  }
+  // A tall heap spills a little back over the blade onto the track, and lumps tumble off its front.
+  if (p.mh > 34 && Math.random() < h * 9) {
+    const amt = Math.min(p.carry, rand(20, 55));
+    p.carry -= amt;
+    clump(nf - dir * rand(2, 10), gy - 38 * S - rand(0, 8), -dir * rand(30, 120), -rand(60, 170), amt);
+  }
+  if (p.carry > 150 && Math.random() < h * 12) {
+    const amt = Math.min(p.carry, rand(8, 22));
+    p.carry -= amt;
+    clump(nf + dir * p.mw * rand(0.3, 0.7), gy - p.mh * rand(0.5, 0.9), dir * rand(40, 150), -rand(40, 150), amt);
+  }
+  if (p.carry > 40 && Math.random() < h * 10) {
+    bits.push({ x: nf + dir * p.mw * rand(0.2, 0.6), y: gy - p.mh * rand(0.7, 1), vx: dir * rand(50, 170), vy: -rand(90, 230), r: rand(0.8, 1.6), amt: 0 });
+  }
+  p.mh = heapH();
+  p.mw = 12 + p.mh * 1.5;
+  // Coming in, its rumble shakes the snow off the island and the window in front (desktop only), so
+  // most of it lands ahead of the blade and gets pushed along too.
+  if (!p.shook && (dir > 0 ? p.x > W * 0.12 : p.x < W * 0.88)) {
     p.shook = true;
     if (isl && cap.length) spill(cap, isl.x0, (x) => islandTop(x), 160);
-    if (ledge && lh.length) spill(lh, ledge.x0, () => ledge!.y, 120);
+    if (ledge && ledgeField) { spill(ledgeField.h, ledge.x0, () => ledge!.y, 120); ledgeField.markAll(); }
   }
-  // It pushes everything in front of the blade: snowballs, the carrot, and any snowman in the way.
-  const pushX = nf + dir * mw * 0.62;
-  const push = (o: { x: number; vx: number; rot: number }, r: number) => {
-    if ((o.x - p.x) * dir > 0 && (o.x - pushX) * dir < r) {
-      const nx = pushX + dir * r;
-      o.rot += (nx - o.x) / Math.max(2, r); o.x = nx; o.vx = dir * sp;
-    }
-  };
-  for (const b of balls) push(b, b.r);
-  for (const d of debris) push(d, 3);
-  for (const m of snowmen.slice()) if ((m.x - p.x) * dir > 0 && (m.x - nf) * dir < 16 * S) burst(m, dir, 220);
+  // It pushes the carrot and sticks along, and knocks over any snowman in the way.
+  const pushX = nf + dir * p.mw * 0.62;
+  for (const d of debris) {
+    if ((d.x - p.x) * dir > 0 && (d.x - pushX) * dir < 3) { const nx = pushX + dir * 3; d.rot += (nx - d.x) / 2; d.x = nx; d.vx = dir * sp; }
+  }
+  for (const m of snowmen.slice()) if ((m.x - p.x) * dir > 0 && (m.x - nf) * dir < 16 * m.sc) burst(m, dir, 220);
   if (Math.random() < h * 7) puffs.push({ x: p.x + dir * 14 * S, y: gy - 44 * S, vx: -dir * 10, age: 0, r: rand(2, 3.5) });
-  if ((dir > 0 && p.x > W + 160 * S + mw) || (dir < 0 && p.x < -160 * S - mw)) plow = null;
+  // Past the screen's edge: the heap goes with it.
+  if ((dir > 0 && p.x > W + 160 * S + p.mw) || (dir < 0 && p.x < -160 * S - p.mw)) plow = null;
 }
 function rrect(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
   c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
 }
-function drawPlow(p: Plow) {
-  const gy = groundY - 1, dir = p.dir, nf = p.x + dir * 47 * S;
-  // The snow it is pushing.
-  if (p.mh > 0.5) {
-    const mh = p.mh, mw = p.mw;
-    const g = ctx.createLinearGradient(0, gy - mh, 0, gy);
-    g.addColorStop(0, SNOW_TOP); g.addColorStop(1, SNOW_LOW);
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.moveTo(nf - dir * 3, gy); ctx.lineTo(nf - dir * 2, gy - mh * 0.9);
-    ctx.bezierCurveTo(nf + dir * mw * 0.35, gy - mh * 1.12, nf + dir * mw * 0.8, gy - mh * 0.5, nf + dir * mw, gy);
-    ctx.closePath(); ctx.fill();
-    for (let k = 0; k < 4; k++) {
-      const u = 0.15 + k * 0.2, wob = Math.sin(p.dist * 0.08 + k * 2) * 1.2;
-      ctx.beginPath(); ctx.arc(nf + dir * mw * u, gy - mh * (0.95 - u * 0.6) + wob, 2 + mh * 0.09, 0, Math.PI * 2); ctx.fill();
-    }
+/** The heap in front of the blade: a lumpy mound, shaded like the pile, rolling as it is pushed. */
+function drawHeap(p: Plow, gy: number, nf: number) {
+  const mh = p.mh, mw = p.mw, dir = p.dir;
+  if (mh < 0.5) return;
+  const over = mh > 36 ? Math.min(12, (mh - 36) * 0.3) : 0; // a tall heap leans back over the blade
+  const back = Math.min(mh, Math.max(34, mh * 0.6)); // where it leans on the blade
+  const pts: [number, number][] = [];
+  const N = 18;
+  for (let k = 0; k <= N; k++) {
+    const u = k / N;
+    // Highest a little ahead of the blade, sloping down to the blade behind and to its foot in front.
+    const dome = u < 0.3 ? (back + (mh - back) * Math.sin((u / 0.3) * Math.PI / 2)) / mh : Math.pow(Math.max(0, 1 - ((u - 0.3) / 0.7) ** 2), 0.8);
+    const bump = Math.sin(u * 19 + p.dist * 0.06) * 0.05 + Math.sin(u * 7.3 - p.dist * 0.03) * 0.04;
+    pts.push([nf + dir * (mw * u - over * (1 - u) * (1 - u)), gy - mh * Math.min(1, dome * (0.95 + bump))]);
   }
+  const path = new Path2D();
+  path.moveTo(nf - dir * 3, gy);
+  path.lineTo(nf - dir * 2, gy - back * 0.95);
+  for (const [x, y] of pts) path.lineTo(x, y);
+  path.lineTo(nf + dir * mw, gy);
+  path.closePath();
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(110, 130, 178, 0.5)'; ctx.lineWidth = 2.6; ctx.stroke(path);
+  const g = ctx.createLinearGradient(0, gy - mh, 0, gy);
+  g.addColorStop(0, '#fbfdff'); g.addColorStop(0.6, '#e4eaf5'); g.addColorStop(1, '#bccadf');
+  ctx.fillStyle = g; ctx.fill(path);
+  ctx.clip(path);
+  // The face turned from the light (upper left) is in shade.
+  const sx = dir > 0 ? nf + mw * 0.35 : nf - mw;
+  const sg = ctx.createLinearGradient(nf + dir * mw * 0.3, 0, nf + dir * mw, 0);
+  sg.addColorStop(0, 'rgba(100, 118, 166, 0)'); sg.addColorStop(1, `rgba(100, 118, 166, ${dir > 0 ? 0.3 : 0.08})`);
+  ctx.fillStyle = sg; ctx.fillRect(sx, gy - mh - 4, mw * 0.7, mh + 6);
+  // Lumps of snow churning in it.
+  for (let k = 0; k < 7; k++) {
+    const u = ((k * 0.17 + p.dist * 0.004 * (k % 2 ? 1 : 0.6)) % 1) * 0.85 + 0.05;
+    const [px, py] = pts[Math.round(u * N)];
+    const r = 2.2 + mh * 0.075 * (0.7 + (k % 3) * 0.2);
+    const ly = py + r * 0.7 + (k % 2) * mh * 0.18;
+    ctx.fillStyle = '#f7f9fd';
+    ctx.beginPath(); ctx.arc(px - dir * r * 0.3, ly, r, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(120, 138, 182, 0.55)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(px - dir * r * 0.3, ly, r, 0.1, Math.PI * 0.9); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.3; ctx.lineCap = 'round';
+  ctx.beginPath(); pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke();
+}
+function drawPlow(p: Plow) {
+  const gy = groundY - 1, dir = p.dir, nf = p.x + dir * BLADE * S;
+  // The snow it is pushing.
+  drawHeap(p, gy, nf);
   ctx.save();
   ctx.translate(p.x, gy); ctx.scale(dir * S, S);
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
@@ -486,8 +683,8 @@ function startYeti() {
   if (yeti) return;
   let target: Snowman | null = null;
   if (snowmen.length) target = snowmen[Math.floor(Math.random() * snowmen.length)];
-  else target = buildSnowman(rand(W * 0.3, W * 0.7)) || buildSnowman(W / 2, true);
-  if (!target) return;
+  else target = buildBest(W * 0.25, W * 0.75) || buildBest(60, W - 60);
+  if (!target) return; // too little snow for a snowman, so nothing for it to smash
   const dir = target.x < W / 2 ? 1 : -1;
   yeti = { x: dir > 0 ? -50 * S : W + 50 * S, dir, state: 'wait', t: 0, target, walk: 0, arms: 0, hop: 0 };
 }
@@ -535,7 +732,7 @@ function furBlob(cx: number, cy: number, rx: number, ry: number, rot: number) {
 }
 function drawYeti(y: Yeti) {
   if (y.state === 'wait') return;
-  const gy = groundY - Math.min(hAt(y.x), 14) * 0.5 - y.hop;
+  const gy = surf(y.x) + 2 - y.hop; // it wades through the snow, on top of the pile
   ctx.save(); ctx.translate(y.x, gy); ctx.scale(y.dir * S, S);
   ctx.lineJoin = 'round';
   const fur = ctx.createLinearGradient(0, -80, 0, 0);
@@ -699,27 +896,18 @@ function drawCap() {
   for (let x = x1; x >= x0; x -= 3) ctx.lineTo(x, islandTop(x) + 0.5);
   ctx.closePath(); ctx.fill();
 }
-/** A settled layer: a soft blue shadow under its edge, then the snow, bright white on top, a touch of blue at its foot. */
-function drawLayer(heights: Float32Array, x0: number, baseY: number, x1: number) {
-  const n = heights.length;
-  let max = 0;
-  for (let i = 0; i < n; i++) if (heights[i] > max) max = heights[i];
-  if (max < 0.3) return;
-  const sh = ctx.createLinearGradient(0, baseY, 0, baseY + 10 * S);
-  sh.addColorStop(0, 'rgba(170, 195, 240, 0.22)'); sh.addColorStop(1, 'rgba(170, 195, 240, 0)');
-  ctx.fillStyle = sh; ctx.fillRect(x0, baseY, x1 - x0, 10 * S);
-  const g = ctx.createLinearGradient(0, baseY - 16 * S, 0, baseY);
-  g.addColorStop(0, SNOW_TOP); g.addColorStop(0.55, '#f3f6fc'); g.addColorStop(1, '#cdd7ea');
-  ctx.fillStyle = g;
-  ctx.beginPath(); ctx.moveTo(x0, baseY);
-  let px = x0, py = baseY - heights[0];
-  ctx.lineTo(px, py);
-  for (let i = 1; i < n; i++) {
-    const x = Math.min(x1, x0 + i * COL), y = baseY - heights[i];
-    ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
-    px = x; py = y;
+/** Glints that twinkle on the snow's surface for a moment: a small four-pointed star. */
+function drawTwinkles() {
+  ctx.fillStyle = '#ffffff';
+  for (const t of twinkles) {
+    const y = t.onLedge && ledge ? ledge.y - ledgeAt(t.x) + 2 : groundY - hAt(t.x) + 2;
+    const a = Math.sin(Math.PI * t.age / 0.8), r = 1 + a * 2.6;
+    ctx.globalAlpha = a;
+    ctx.beginPath(); ctx.moveTo(t.x, y - r * 1.6); ctx.lineTo(t.x + r * 0.3, y - r * 0.3); ctx.lineTo(t.x + r * 1.6, y);
+    ctx.lineTo(t.x + r * 0.3, y + r * 0.3); ctx.lineTo(t.x, y + r * 1.6); ctx.lineTo(t.x - r * 0.3, y + r * 0.3);
+    ctx.lineTo(t.x - r * 1.6, y); ctx.lineTo(t.x - r * 0.3, y - r * 0.3); ctx.closePath(); ctx.fill();
   }
-  ctx.lineTo(x1, py); ctx.lineTo(x1, baseY); ctx.closePath(); ctx.fill();
+  ctx.globalAlpha = 1;
 }
 function drawIce() {
   if (iceLevel <= 0.001) return;
@@ -745,7 +933,7 @@ function draw() {
   drawFlakes(true);
   drawIce();
   drawCap();
-  if (ledge) drawLayer(lh, ledge.x0, ledge.y, ledge.x1);
+  ledgeLayer?.draw(ctx);
   if (sleigh) drawSleigh(sleigh);
   for (const p of sparks) {
     const a = Math.max(0, 1 - p.age / p.life);
@@ -761,8 +949,9 @@ function draw() {
   ctx.fillStyle = 'rgba(200, 228, 255, 0.85)';
   for (const p of drips) { ctx.beginPath(); ctx.ellipse(p.x, p.y, 1.1, 2.2, 0, 0, Math.PI * 2); ctx.fill(); }
 
-  drawLayer(gh, 0, groundY, W);
-  for (const m of snowmen) drawSnowman(m.x, surf(m.x), S, m.t / 1.6, m.face);
+  groundLayer?.draw(ctx);
+  drawTwinkles();
+  for (const m of snowmen) drawSnowman(m.x, surf(m.x), m.sc * S, m.t / 1.6, m.face);
   for (const b of balls) {
     ball(b.x, b.y, b.r);
     ctx.strokeStyle = 'rgba(150, 165, 200, 0.5)'; ctx.lineWidth = 1;
@@ -779,6 +968,11 @@ function draw() {
   ctx.beginPath();
   for (const b of bits) { ctx.moveTo(b.x + b.r, b.y); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); }
   ctx.fill();
+  // Bigger clumps get a shaded underside, so they read as lumps of snow.
+  ctx.strokeStyle = 'rgba(120, 138, 182, 0.6)'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (const b of bits) if (b.r > 2.4) { ctx.moveTo(b.x + b.r * 0.8 * Math.cos(0.2), b.y + b.r * 0.8 * Math.sin(0.2)); ctx.arc(b.x, b.y, b.r * 0.8, 0.2, Math.PI * 0.9); }
+  ctx.stroke();
   drawFlakes(false);
 
   // Frost over everything, wiped away where the pointer goes.
@@ -807,6 +1001,11 @@ function frame(now: number) {
   last = now;
   if (!running) return;
   update(dt);
+  // The piles are redrawn into their own canvases only where they changed: at once while something
+  // digs or pushes, otherwise a few times a second.
+  const urgent = Boolean(plow) || snowmen.some((m) => m.snow < m.need - 0.5);
+  groundLayer?.flush(now, urgent);
+  ledgeLayer?.flush(now, false);
   draw();
   dirty = false;
   schedule();
@@ -835,15 +1034,24 @@ function setIsland(next: typeof isl) {
 function setLedge(next: typeof ledge) {
   if (ledge && next && Math.abs(ledge.x0 - next.x0) <= 2 && Math.abs(ledge.x1 - next.x1) <= 2 && Math.abs(ledge.y - next.y) <= 2) return;
   // The window moved, changed size or another one came to the front: its snow falls off, and builds up again on the new one.
-  if (ledge && lh.length) spill(lh, ledge.x0, () => ledge!.y, 40);
+  if (ledge && ledgeField) spill(ledgeField.h, ledge.x0, () => ledge!.y, 40);
   ledge = next;
-  lh = new Float32Array(next ? Math.max(1, Math.ceil((next.x1 - next.x0) / COL) + 1) : 0);
+  ledgeOff.l = ledgeOff.r = 0;
+  if (next) {
+    const n = Math.max(1, Math.ceil((next.x1 - next.x0) / COL));
+    // Thicker toward the leeward end, where the cornice will hang.
+    ledgeField = new SnowField(n, COL, ledgeCap(next.y), driftProfile(n, COL, lee, ledgePh, 0.85, 0.5, 0.3));
+  } else ledgeField = null;
+  makeLedgeLayer();
 }
 
 window.helo.onFestive((msg: FestiveMessage) => {
   switch (msg.type) {
     case 'scene':
-      groundY = clamp(msg.ground, 40, H || msg.ground);
+      {
+        const gy = clamp(msg.ground, 40, H || msg.ground);
+        if (gy !== groundY) { groundY = gy; makeGroundLayer(); }
+      }
       setIsland(msg.island);
       setLedge(msg.ledge);
       break;
