@@ -43,7 +43,7 @@
     box-sizing: border-box;
   }
   /* top bar */
-  .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+  .top { min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
   .brand { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
   .brand svg { width: 26px; height: 20px; flex: none; }
   .brand b { font-weight: 700; color: var(--ink); }
@@ -78,7 +78,7 @@
   .hud.bl { left: 24px; bottom: 12px; color: var(--dim); transition: opacity .6s; }
 
   /* the two terminal panes */
-  .panes { display: grid; grid-template-columns: 1fr; gap: 8px; flex: none; }
+  .panes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; flex: none; min-width: 0; }
   .pane { border: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-width: 0; height: 104px; }
   .pane h2 {
     margin: 0; padding: 5px 9px; font-size: 9px; font-weight: 500; letter-spacing: .12em; color: var(--muted);
@@ -97,7 +97,7 @@
   .row .d { color: var(--muted); }
   .row.new { animation: arrive .5s ease-out; }
   @keyframes arrive { from { background: rgba(95, 240, 255, .14); } to { background: transparent; } }
-  .stat { display: grid; grid-template-columns: 1fr auto 9ch; gap: 8px; }
+  .stat { display: grid; grid-template-columns: minmax(0, 1fr) auto 9ch; gap: 8px; }
   .stat .p { overflow: hidden; text-overflow: ellipsis; }
   .stat .n { color: var(--ink); text-align: right; }
   .bar { letter-spacing: -.05em; overflow: hidden; }
@@ -107,16 +107,16 @@
 
   @media (min-width: 760px) {
     .app { padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); gap: 10px; }
-    .panes { grid-template-columns: 1.25fr 1fr; gap: 10px; }
+    .panes { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 10px; }
     .pane { height: 176px; }
     .row { font-size: 11px; line-height: 17px; }
     .hud { font-size: 10px; }
   }
   @media (max-height: 520px) {
     .pane { height: 92px; }
-    .panes { grid-template-columns: 1.25fr 1fr; }
+    .panes { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
   }
-  @media (max-width: 420px) {
+  @media (max-width: 480px) {
     .tabs { display: none; }
   }
 </style>
