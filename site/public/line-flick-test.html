@@ -65,6 +65,9 @@
   .reply[hidden] { display: none; }
   .reply-in { width: 100%; padding: 14px 16px 16px; box-sizing: border-box; opacity: 0; transition: opacity 0.2s ease; }
   .reply.open .reply-in { opacity: 1; }
+  /* In between the line and the window it is Blink: a small black pill with the face. */
+  .reply-face { position: absolute; left: 50%; top: 50%; width: 40px; height: 30px; transform: translate(-50%, -50%); opacity: 0; transition: opacity 0.16s ease; pointer-events: none; }
+  .reply.pill .reply-face { opacity: 1; }
   .reply-head { display: flex; align-items: center; gap: 9px; margin-bottom: 9px; }
   .reply-head svg { flex: none; width: 34px; height: 26px; }
   .reply-who { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
@@ -89,6 +92,7 @@
   <button id="answer" type="button">Agent answers</button>
 </div>
 <div class="reply" id="reply" hidden role="status" aria-live="polite">
+  <svg class="reply-face" viewBox="0 0 40 30" aria-hidden="true"><g fill="#fff" id="pillFace"></g></svg>
   <div class="reply-in">
     <div class="reply-head">
       <svg viewBox="0 0 40 30" aria-hidden="true"><g fill="#fff" id="replyFace"></g></svg>
@@ -605,15 +609,22 @@
   const replyEl = document.getElementById('reply');
   const replyText = document.getElementById('replyText');
   document.getElementById('replyFace').innerHTML = DONE_FACE.map((d) => `<path d="${d}"/>`).join('');
-  let replyOpen = false, replyN = 0, replyTimer = 0, typeTimer = 0, anim = null;
+  document.getElementById('pillFace').innerHTML = DONE_FACE.map((d) => `<path d="${d}"/>`).join('');
+  let replyOpen = false, replySeq = 0, replyN = 0, replyTimer = 0, typeTimer = 0, anim = null;
 
   function lineBox() {
     const f = dockFrame(), vert = body.dock.edge === 'left' || body.dock.edge === 'right';
     const w = vert ? LINE_H : LINE_W, h = vert ? LINE_W : LINE_H;
     return { x: f.x - w / 2, y: f.y - h / 2, w, h, r: LINE_H / 2 };
   }
-  function cardBox(h) {
-    const w = Math.min(340, W - 32), e = body.dock.edge, p = body.dock.pos;
+  const pillBox = () => cardBox(30, 72, 15);
+  function cardBox(h, wPill, rPill) {
+    const w = wPill || Math.min(340, W - 32), e = body.dock.edge, p = body.dock.pos;
+    if (rPill) {
+      const b = cardBox(h, w); b.r = rPill;
+      if (e === 'top' || e === 'bottom') b.x = Math.max(minX() + 16, Math.min(maxX() - 16 - w, p - w / 2));
+      return b;
+    }
     const cx = (v) => Math.max(minX() + 16, Math.min(maxX() - 16 - w, v));
     const cy = (v) => Math.max(minY() + 16, Math.min(maxY() - 16 - h, v));
     if (e === 'top') return { x: cx(p - w / 2), y: minY() + EDGE_GAP, w, h, r: 22 };
@@ -641,10 +652,21 @@
     replyOpen = true; body.hidden = true;
     playDone();
     try { navigator.vibrate && navigator.vibrate([10, 40, 10]); } catch (e) { /* not allowed here */ }
+    // Line → Blink (black pill with the face) → chat window.
+    const pill = pillBox();
     anim && anim.cancel();
-    anim = replyEl.animate([css(from, ACCENT), css(to, '#000')], { duration: 420, easing: 'cubic-bezier(.2, 1.3, .35, 1)', fill: 'forwards' });
-    Object.assign(replyEl.style, css(to, '#000'));
-    anim.onfinish = () => {
+    Object.assign(replyEl.style, css(pill, '#000'));
+    anim = replyEl.animate([css(from, ACCENT), css(pill, '#000')], { duration: 280, easing: 'cubic-bezier(.2, 1.4, .4, 1)', fill: 'forwards' });
+    setTimeout(() => replyEl.classList.add('pill'), 120);
+    const seq = ++replySeq;
+    anim.onfinish = () => setTimeout(() => {
+      if (!replyOpen || seq !== replySeq) return;
+      replyEl.classList.remove('pill');
+      Object.assign(replyEl.style, css(to, '#000'));
+      anim = replyEl.animate([css(pill, '#000'), css(to, '#000')], { duration: 420, easing: 'cubic-bezier(.2, 1.3, .35, 1)', fill: 'forwards' });
+      anim.onfinish = showText;
+    }, 550);
+    function showText() {
       replyEl.classList.add('open');
       let i = 0;
       clearInterval(typeTimer);
@@ -652,16 +674,26 @@
         replyText.textContent = r.text.slice(0, ++i);
         if (i >= r.text.length) { clearInterval(typeTimer); replyTimer = setTimeout(closeReply, 4500); }
       }, 18);
-    };
+    }
   }
   function closeReply() {
     if (!replyOpen) return;
-    clearInterval(typeTimer); clearTimeout(replyTimer);
+    clearInterval(typeTimer); clearTimeout(replyTimer); replySeq++;
     replyEl.classList.remove('open');
     const from = { x: replyEl.offsetLeft, y: replyEl.offsetTop, w: replyEl.offsetWidth, h: replyEl.offsetHeight, r: 22 };
+    // Chat window → Blink (black pill with the face) → the pink line.
+    const pill = pillBox();
     anim && anim.cancel();
-    anim = replyEl.animate([css(from, '#000'), css(lineBox(), ACCENT)], { duration: 320, delay: 120, easing: 'cubic-bezier(.5, 0, .2, 1)', fill: 'forwards' });
-    anim.onfinish = () => { replyEl.hidden = true; replyOpen = false; body.hidden = false; nudgeBody(lineBox().x + LINE_W / 2, lineBox().y, 3); };
+    Object.assign(replyEl.style, css(pill, '#000'));
+    anim = replyEl.animate([css(from, '#000'), css(pill, '#000')], { duration: 340, delay: 120, easing: 'cubic-bezier(.5, 0, .2, 1)', fill: 'forwards' });
+    anim.onfinish = () => {
+      replyEl.classList.add('pill');
+      setTimeout(() => {
+        replyEl.classList.remove('pill');
+        anim = replyEl.animate([css(pill, '#000'), css(lineBox(), ACCENT)], { duration: 260, delay: 80, easing: 'cubic-bezier(.5, 0, .2, 1)', fill: 'forwards' });
+        anim.onfinish = () => { replyEl.hidden = true; replyOpen = false; body.hidden = false; nudgeBody(lineBox().x + LINE_W / 2, lineBox().y, 3); };
+      }, 600);
+    };
   }
   replyEl.addEventListener('click', closeReply);
   document.getElementById('answer').addEventListener('click', openReply);
