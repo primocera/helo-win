@@ -559,7 +559,10 @@
     if (body.ink > 0.01) {
       ctx.globalAlpha = body.ink;
       ctx.fillStyle = '#000'; ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)'; ctx.lineWidth = 1; ctx.stroke();
+      // Its rim runs gold into purple, like the "Helo" word.
+      const rim = ctx.createLinearGradient(x0, y0, x1, y1);
+      rim.addColorStop(0, '#f4dcae'); rim.addColorStop(0.34, '#d6ae73'); rim.addColorStop(0.68, '#ab9fcd'); rim.addColorStop(1, '#7f84cc');
+      ctx.strokeStyle = rim; ctx.lineWidth = 1.4; ctx.stroke();
       ctx.globalAlpha = 1;
     }
     if (round > 0.02) {
