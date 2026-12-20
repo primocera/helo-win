@@ -83,6 +83,7 @@
   // ---- sizes -------------------------------------------------------------------------------
   const N = 40;              // points around the outline
   const LINE_W = 96, LINE_H = 8; // the tucked line (Helo's is 76 x 5 on a PC screen)
+  const BALL_R = 23;         // the size it puffs up to once it is torn off the edge (and Blink's face shows)
   const EDGE_GAP = 3;        // the line sits this far from the screen edge
   const TEAR = 64;           // pull this far from the edge and it pops off
   const SPLAT_SPEED = 320;   // px/s into a wall: slower bounces, faster splats
@@ -117,6 +118,7 @@
   }
   const SHAPE = {
     line: capsule(LINE_W, LINE_H),
+    ball: capsule(BALL_R * 2, BALL_R * 2),
     puddle: capsule(LINE_W * 1.75, LINE_H * 2.3),
   };
 
@@ -276,14 +278,14 @@
   canvas.addEventListener('pointercancel', release);
 
   function launch(vx, vy) {
-    body.target = SHAPE.line; body.restRate = 11; // it stays a line in the air, never a bubble
+    body.target = SHAPE.ball; body.restRate = 11;
     body.mode = 'fly'; body.anchored = false; body.slowT = 0; body.homing = false; body.thick = LINE_H;
     for (let i = 0; i < N; i++) { body.vx[i] = vx + body.vx[i] * 0.25; body.vy[i] = vy + body.vy[i] * 0.25; }
   }
 
   // ---- one physics step ----------------------------------------------------------------------------
   function step(h) {
-    // The rest shape drifts toward what it should be: line or puddle.
+    // The rest shape drifts toward what it should be: line, ball or puddle.
     const k = 1 - Math.exp(-body.restRate * h);
     for (let i = 0; i < N; i++) {
       body.rx[i] += (body.target.xs[i] - body.rx[i]) * k;
@@ -325,7 +327,7 @@
       const f = dockFrame();
       const dist = Math.hypot(finger.x - f.x, finger.y - f.y);
       if (dist > TEAR) {
-        body.anchored = false; body.target = SHAPE.line; body.restRate = 12; body.thick = LINE_H;
+        body.anchored = false; body.target = SHAPE.ball; body.restRate = 12; body.thick = LINE_H;
         try { navigator.vibrate && navigator.vibrate(8); } catch (e) { /* not allowed here */ }
       } else {
         anchorPull = 1;
@@ -508,7 +510,36 @@
     for (let i = 0; i < N; i++) { [mx, my] = mid(i); ctx.quadraticCurveTo(body.px[i], body.py[i], mx, my); }
     ctx.closePath(); ctx.fill();
     ctx.shadowBlur = 0;
+
+    // Blink's face: it shows as the line puffs into a ball, and fades away as it flattens back.
+    let r0 = Infinity, r1 = -Infinity;
+    for (let i = 0; i < N; i++) { r0 = Math.min(r0, body.ry[i]); r1 = Math.max(r1, body.ry[i]); }
+    const round = Math.max(0, Math.min(1, ((r1 - r0) - LINE_H * 1.6) / (BALL_R * 2 - LINE_H * 1.6)));
+    if (round > 0.02) {
+      const s = (Math.min(x1 - x0, y1 - y0) / 46) * 1.05;
+      ctx.save();
+      ctx.globalAlpha = round * round;
+      ctx.translate(cx, cy); ctx.scale(s, s); ctx.translate(-20, -15.5);
+      ctx.fillStyle = '#2a0f1b';
+      const face = blinking(now()) ? FACE_BLINK : FACE_CALM;
+      for (const p of face) ctx.fill(p);
+      ctx.restore();
+    }
   }
+
+  // Blink's calm face (site/lib/blink.ts), on a 40 x 30 box.
+  function facePath(cx, cy, rx, top, bottom) {
+    const K = 0.5523, t = cy - top, b = cy + bottom;
+    return new Path2D(
+      `M${cx - rx} ${cy}C${cx - rx} ${cy - K * top} ${cx - K * rx} ${t} ${cx} ${t}` +
+      `C${cx + K * rx} ${t} ${cx + rx} ${cy - K * top} ${cx + rx} ${cy}` +
+      `C${cx + rx} ${cy + K * bottom} ${cx + K * rx} ${b} ${cx} ${b}` +
+      `C${cx - K * rx} ${b} ${cx - rx} ${cy + K * bottom} ${cx - rx} ${cy}Z`);
+  }
+  const FACE_CALM = [facePath(14, 12, 3.3, 2.5, 2.5), facePath(26, 12, 3.3, 2.5, 2.5), facePath(20, 19.6, 2.6, -1.5, 1.5)];
+  const FACE_BLINK = [facePath(14, 12, 3.3, 0.5, 0.5), facePath(26, 12, 3.3, 0.5, 0.5), FACE_CALM[2]];
+  const now = () => performance.now() / 1000;
+  const blinking = (t) => (t % 3.2) < 0.12;
 
   // ---- loop --------------------------------------------------------------------------------------
   let slow = false, last = performance.now(), acc = 0;
