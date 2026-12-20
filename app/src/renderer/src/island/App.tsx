@@ -21,6 +21,8 @@ const OPEN_DELAY = 220;
 // (browser tabs, title bars). Resting the pointer on it this long opens the panel instead.
 // Unlocked, it waits as long, so there is time to take hold of it.
 const PEEK_DELAY = 500;
+/** Resting this long on the line (when it is free to move) lets it be grabbed and thrown. */
+const GRAB_DELAY = 200;
 /** The work map is drawn at its full size, so its panel is wider. */
 const MAP_WIDTH = 820;
 /** The pointer goes this far with the button down before the island follows it. */
@@ -58,6 +60,7 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [tab, setTab] = useState<PanelTab>('media');
   const [smoke, setSmoke] = useState<(SmokeView & { backdrop?: boolean }) | null>(null);
+  const grabTimer = useRef<number | null>(null);
   const [look, setLook] = useState({ x: 0, y: 0 });
   const [lastActivity, setLastActivity] = useState(() => Date.now());
   const [fileOver, setFileOver] = useState(false);
@@ -197,11 +200,22 @@ export function App() {
     // As a line it is never in the way: clicks go through it, and only resting on it opens the panel.
     const peeking = resting && (state.settings.display.locked || state.tucked);
     if (!peeking) window.helo.hover(true);
+    // Free to move and a line: after a short rest the line catches the pointer, so it can be grabbed and thrown
+    // (a quick pass over it still lets the click through to the tab below).
+    if (peeking && state.tucked && !state.settings.display.locked) {
+      if (grabTimer.current) window.clearTimeout(grabTimer.current);
+      grabTimer.current = window.setTimeout(() => {
+        grabTimer.current = null;
+        if (document.querySelector('.island:hover')) window.helo.hover(true);
+      }, GRAB_DELAY);
+    }
     if (closeTimer.current) window.clearTimeout(closeTimer.current);
     closeTimer.current = null;
     if (!panelOpen && mode !== 'card' && mode !== 'menu' && !openTimer.current && !clickToOpen) {
       openTimer.current = window.setTimeout(() => {
         openTimer.current = null;
+        // Held down on it: it is being picked up, not opened.
+        if (press.current) return;
         // A missed mouseleave must not open the panel: check the pointer is really still here.
         if (peeking && !document.querySelector('.island:hover, .blink:hover')) {
           setHovered(false);
@@ -248,6 +262,8 @@ export function App() {
 
   const onLeave = () => {
     if (press.current?.dragging) return;
+    if (grabTimer.current) window.clearTimeout(grabTimer.current);
+    grabTimer.current = null;
     setHovered(false);
     if (openTimer.current) window.clearTimeout(openTimer.current);
     openTimer.current = null;

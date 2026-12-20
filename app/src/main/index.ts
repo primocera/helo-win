@@ -2515,6 +2515,12 @@ app.whenReady().then(async () => {
   fs.mkdirSync(app.getPath('userData'), { recursive: true });
   const codec = clipCodec();
   license = createLicense({ file: userFile('license.json'), store: config.store, trialDays: config.trialDays, codec });
+  // Run from the code (npm start / npm run dev) rather than installed: the developer's own copy never asks for a
+  // key, so new features can be tried after the trial. Installed builds (app.isPackaged) are unchanged.
+  if (!app.isPackaged && !smokeDir) {
+    const real = license;
+    license = { ...real, status: () => ({ state: 'licensed' }) };
+  }
   loadSettings();
   bridgeInfo = loadBridgeInfo();
   log(`start ${app.getVersion()}${app.isPackaged ? '' : ' dev'}, Windows ${os.release()}, Electron ${process.versions.electron}`);
