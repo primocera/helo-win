@@ -463,9 +463,9 @@
     c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
     c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
   }
-  // The bulldozer's outline runs gold into purple, like the "Helo" word's gradient.
-  const PLOW_DETAIL = 'rgba(171, 159, 205, 0.5)';
-  function PLOW_LINE() { const g = ctx.createLinearGradient(-40, 0, 44, 0); g.addColorStop(0, '#f4dcae'); g.addColorStop(0.34, '#d6ae73'); g.addColorStop(0.68, '#ab9fcd'); g.addColorStop(1, '#7f84cc'); return g; }
+  // The bulldozer's outline is gold, like the start of the "Helo" word's gradient (#f4dcae into #d6ae73).
+  const PLOW_DETAIL = 'rgba(214, 174, 115, 0.5)';
+  function PLOW_LINE() { const g = ctx.createLinearGradient(-40, 0, 44, 0); g.addColorStop(0, '#f4dcae'); g.addColorStop(1, '#d6ae73'); return g; }
   function drawPlow(p) {
     const gy = groundY - 1, dir = p.dir, nf = p.x + dir * 47 * S;
     // The snow it is pushing.
