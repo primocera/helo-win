@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="robots" content="noindex">
+<title>Helo Festive</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap">
+<style>
+  /* The line flick page's black screen, with winter on it. */
+  :root {
+    --ground: #050507;
+    --ink: #f2f0f5;
+    --muted: #8e8a9b;
+    --accent: #ff8fb4;
+    --chip: #15141a;
+    --chip-line: #2b2934;
+    --font: "Inter", -apple-system, "Segoe UI", system-ui, sans-serif;
+    color-scheme: dark;
+  }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font);
+    overflow: hidden;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .stage {
+    position: fixed; inset: 0; display: grid; place-content: center; justify-items: center;
+    pointer-events: none; text-align: center;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .word {
+    font-weight: 600; font-size: clamp(80px, 26vw, 160px); line-height: 1; letter-spacing: -0.045em;
+    background: linear-gradient(90deg, #f4dcae, #d6ae73, #ab9fcd, #7f84cc);
+    -webkit-background-clip: text; background-clip: text; color: transparent; opacity: 0.14;
+  }
+  .hint { margin-top: 14px; max-width: 26ch; color: var(--muted); font-size: 15px; line-height: 1.45; text-wrap: balance; }
+  .bar {
+    position: fixed; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+    pointer-events: none;
+  }
+  .bar button {
+    pointer-events: auto; height: 36px; padding: 0 16px; border-radius: 18px;
+    border: 1px solid var(--chip-line); background: var(--chip); color: var(--ink);
+    font: 600 14px/1 var(--font); letter-spacing: -0.01em; cursor: pointer;
+  }
+  .bar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  .bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #insets {
+    position: fixed; top: 0; left: 0; visibility: hidden; pointer-events: none;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+</style>
+</head>
+<body>
+<div class="stage" aria-hidden="true">
+  <div class="word">Helo</div>
+  <p class="hint">Tap the snow to build a snowman.</p>
+</div>
+<canvas id="c" aria-label="Snow on the Helo island. Tap the snow to build a snowman, rub the frost to clear it."></canvas>
+<div class="bar">
+  <button id="snow" type="button" aria-pressed="true">Snow</button>
+  <button id="plow" type="button" aria-pressed="false">Bulldozer</button>
+  <button id="man" type="button">Snowman</button>
+  <button id="yeti" type="button" aria-pressed="false">Yeti</button>
+  <button id="ice" type="button" aria-pressed="false">Ice</button>
+  <button id="sleigh" type="button" aria-pressed="false">Sleigh</button>
+</div>
+<div id="insets"></div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const bar = document.querySelector('.bar');
+  const ACCENT = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#ff8fb4';
+  const LINE = 'rgba(255, 255, 255, 0.42)';   // the outline that makes a black thing show on the black page
+  const DETAIL = 'rgba(255, 255, 255, 0.22)';
+  const SNOW_TOP = '#ffffff', SNOW_LOW = '#d6deee';
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+
+  // ---- sizes -------------------------------------------------------------------------------------
+  const COL = 3;                       // snow piles are columns this wide
+  const ISL_W = 126, ISL_H = 34;       // the Helo island at the top
+  let W = 0, H = 0, dpr = 1, S = 1, groundY = 0, inset = { t: 0, r: 0, b: 0, l: 0 };
+  let gh = new Float32Array(0);        // snow on the ground ledge, per column
+  const capN = Math.round(ISL_W / COL);
+  const cap = new Float32Array(capN).fill(5); // snow on the island
+  const isl = { x0: 0, x1: 0, y: 0, cx: 0 };
+  const minY = () => inset.t;
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const changed = W !== window.innerWidth || H !== window.innerHeight;
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    const cs = getComputedStyle(document.getElementById('insets'));
+    inset = { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
+    S = clamp(Math.min(W, H) / 400, 0.85, 1.3);
+    groundY = Math.round(bar.getBoundingClientRect().top) - 8;
+    const n = Math.ceil(W / COL) + 1;
+    if (n !== gh.length) {
+      const old = gh; gh = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        gh[i] = old.length ? old[Math.min(old.length - 1, Math.floor(i * old.length / n))]
+          : 13 + 5 * Math.sin(i * 0.21) + 3 * Math.sin(i * 0.067 + 1);
+      }
+    }
+    isl.cx = W / 2; isl.x0 = isl.cx - ISL_W / 2; isl.x1 = isl.cx + ISL_W / 2; isl.y = minY() + 34;
+    makeIcicles();
+    if (changed) makeFrost();
+  }
+
+  const hAt = (x) => gh[clamp(Math.floor(x / COL), 0, gh.length - 1)] || 0;
+  const surf = (x) => groundY - hAt(x) * 0.6; // where things standing in the snow rest
+  function addGround(x, amt) {
+    const i = Math.floor(x / COL), wts = [0.1, 0.2, 0.4, 0.2, 0.1];
+    for (let j = -2; j <= 2; j++) { const k = i + j; if (k >= 0 && k < gh.length) gh[k] = Math.min(42 * S, gh[k] + amt * wts[j + 2]); }
+  }
+  function islandTop(x) {
+    const u = x - isl.x0, r = ISL_H / 2;
+    if (u < r) return isl.y + r - Math.sqrt(Math.max(0, r * r - (r - u) * (r - u)));
+    if (u > ISL_W - r) { const v = ISL_W - u; return isl.y + r - Math.sqrt(Math.max(0, r * r - (r - v) * (r - v))); }
+    return isl.y;
+  }
+  const capTaper = (i) => Math.min(1, (i + 0.5) / 4, (capN - i - 0.5) / 4);
+  const capAt = (x) => { const i = clamp(Math.floor((x - isl.x0) / COL), 0, capN - 1); return cap[i] * capTaper(i); };
+  function addCap(x, amt) {
+    const i = Math.floor((x - isl.x0) / COL);
+    for (let j = -1; j <= 1; j++) { const k = i + j; if (k >= 0 && k < capN) cap[k] = Math.min(11, cap[k] + amt * (j ? 0.25 : 0.5)); }
+  }
+  function relax(a, slope, rate) {
+    for (let i = 0; i < a.length - 1; i++) {
+      const d = a[i] - a[i + 1];
+      if (Math.abs(d) > slope) { const m = (Math.abs(d) - slope) * rate * Math.sign(d); a[i] -= m; a[i + 1] += m; }
+    }
+  }
+
+  // ---- things in the scene -----------------------------------------------------------------------
+  const flakes = [], bits = [], balls = [], debris = [], puffs = [], sparks = [], drips = [], snowmen = [];
+  let snowing = true, plow = null, plowDir = 1, yeti = null, sleigh = null, shakeT = 0, mini = 0;
+  let T = 0, lastInput = 0;
+  const flakeTarget = () => Math.round(Math.min(230, Math.max(90, W * H / 2600)));
+  function newFlake(f, anywhere) {
+    f = f || {};
+    f.r = 0.7 + Math.random() ** 2 * 2.4;
+    f.x = rand(0, W); f.y = anywhere ? rand(-20, groundY) : rand(-24, -4);
+    f.vy = 20 + f.r * 15; f.vx = 0;
+    f.ph = rand(0, 6.3); f.fr = rand(0.6, 1.6); f.sw = rand(6, 18);
+    return f;
+  }
+
+  // ---- ice: icicles along the top and under the island, frost creeping in from the edges ----------
+  let icicles = [], iceLevel = 0, iceTarget = 0, iceRate = 1 / 16, noAutoIce = 0, frostUsed = false;
+  function makeIcicles() {
+    icicles = [];
+    for (let x = rand(2, 8); x < W; x += rand(7, 17)) {
+      icicles.push({ x, by: minY(), max: (6 + Math.random() ** 2 * 32) * S, w: rand(3, 6.5), d: Math.random() * 0.5, j: rand(-1.5, 1.5) });
+    }
+    for (let x = isl.x0 + ISL_H / 2; x < isl.x1 - ISL_H / 2; x += rand(6, 10)) {
+      icicles.push({ x, by: isl.y + ISL_H - 1, max: rand(4, 15) * S, w: rand(2.5, 4.5), d: Math.random() * 0.5, j: rand(-1, 1) });
+    }
+  }
+  const icicleLen = (c) => c.max * ease((iceLevel - c.d) / (1 - c.d));
+
+  const frost = document.createElement('canvas');
+  const fctx = frost.getContext('2d');
+  function makeFrost() {
+    const fs = Math.min(dpr, 2);
+    frost.width = Math.max(1, Math.round(W * fs)); frost.height = Math.max(1, Math.round(H * fs));
+    fctx.setTransform(fs, 0, 0, fs, 0, 0);
+    fctx.clearRect(0, 0, W, H);
+    // A glaze along every edge, thicker in the corners.
+    const edge = (x0, y0, x1, y1) => {
+      const g = fctx.createLinearGradient(x0, y0, x1, y1);
+      g.addColorStop(0, 'rgba(210, 228, 255, 0.12)'); g.addColorStop(1, 'rgba(210, 228, 255, 0)');
+      fctx.fillStyle = g; fctx.fillRect(0, 0, W, H);
+    };
+    edge(0, 0, 0, 80); edge(0, H, 0, H - 80); edge(0, 0, 70, 0); edge(W, 0, W - 70, 0);
+    for (const [cx, cy] of [[0, 0], [W, 0], [0, H], [W, H]]) {
+      const g = fctx.createRadialGradient(cx, cy, 0, cx, cy, 160);
+      g.addColorStop(0, 'rgba(215, 232, 255, 0.2)'); g.addColorStop(1, 'rgba(215, 232, 255, 0)');
+      fctx.fillStyle = g; fctx.fillRect(0, 0, W, H);
+    }
+    // Ice ferns growing inward.
+    fctx.strokeStyle = 'rgba(232, 242, 255, 0.3)'; fctx.lineWidth = 0.8; fctx.lineCap = 'round';
+    const fern = (x, y, a, len, depth) => {
+      fctx.beginPath(); fctx.moveTo(x, y);
+      const steps = Math.max(2, Math.round(len / 4));
+      const kids = [];
+      for (let s = 0; s < steps; s++) {
+        a += (Math.random() - 0.5) * 0.32;
+        x += Math.cos(a) * 4; y += Math.sin(a) * 4;
+        fctx.lineTo(x, y);
+        if (depth < 2 && s % 3 === 2) {
+          const l = len * (1 - s / steps) * 0.42;
+          kids.push([x, y, a + 0.95, l], [x, y, a - 0.95, l]);
+        }
+      }
+      fctx.stroke();
+      for (const k of kids) fern(k[0], k[1], k[2], k[3], depth + 1);
+    };
+    const bias = (t) => (t < 0.5 ? 0.5 * Math.pow(2 * t, 1.8) : 1 - 0.5 * Math.pow(2 * (1 - t), 1.8));
+    const seeds = Math.round((W + H) / 12);
+    for (let k = 0; k < seeds; k++) {
+      const side = Math.floor(Math.random() * 4), t = bias(Math.random());
+      let x, y, a;
+      if (side === 0) { x = t * W; y = 0; a = Math.PI / 2; }
+      else if (side === 1) { x = t * W; y = H; a = -Math.PI / 2; }
+      else if (side === 2) { x = 0; y = t * H; a = 0; }
+      else { x = W; y = t * H; a = Math.PI; }
+      const corner = Math.min(t, 1 - t) < 0.15 ? 1.7 : 1;
+      fern(x, y, a + rand(-0.7, 0.7), (18 + Math.random() ** 2 * 80) * corner, 0);
+    }
+    // Sparkly specks.
+    fctx.fillStyle = 'rgba(240, 246, 255, 0.5)';
+    for (let k = 0; k < 600; k++) {
+      const d = -Math.log(1 - Math.random() * 0.999) * 34, side = Math.floor(Math.random() * 4), t = Math.random();
+      const x = side === 2 ? d : side === 3 ? W - d : t * W, y = side === 0 ? d : side === 1 ? H - d : t * H;
+      fctx.fillRect(x, y, rand(0.6, 1.4), rand(0.6, 1.4));
+    }
+    frostUsed = false;
+  }
+  function wipeFrost(x0, y0, x1, y1) {
+    fctx.save();
+    fctx.globalCompositeOperation = 'destination-out';
+    fctx.strokeStyle = '#000'; fctx.lineWidth = 40; fctx.lineCap = 'round'; fctx.lineJoin = 'round';
+    fctx.beginPath(); fctx.moveTo(x0, y0); fctx.lineTo(x1, y1); fctx.stroke();
+    fctx.restore();
+    frostUsed = true;
+  }
+
+  // ---- snowmen -------------------------------------------------------------------------------------
+  function buildSnowman(x, instant) {
+    x = clamp(x, 34, W - 34);
+    if (snowmen.length >= 6 || snowmen.some((m) => Math.abs(m.x - x) < 34 * S)) return null;
+    const m = { x, t: instant ? 1.6 : 0, face: Math.random() < 0.5 ? -1 : 1 };
+    snowmen.push(m);
+    // The snow it is rolled from comes off the ground around it.
+    for (let i = Math.floor((x - 32) / COL); i <= Math.floor((x + 32) / COL); i++) if (i >= 0 && i < gh.length) gh[i] = Math.max(2, gh[i] * 0.55);
+    return m;
+  }
+  function burst(m, dir, power) {
+    const i = snowmen.indexOf(m);
+    if (i < 0) return;
+    snowmen.splice(i, 1);
+    const gy = surf(m.x);
+    for (const [y, r] of [[-15, 13], [-38, 10], [-54, 7.5]]) {
+      balls.push({ x: m.x + rand(-3, 3), y: gy + y * S, r: r * S, vx: dir * power * rand(0.35, 1) + rand(-40, 40), vy: -rand(0.3, 1) * power * 0.9, rot: 0 });
+    }
+    debris.push({ kind: 'carrot', x: m.x, y: gy - 53 * S, vx: dir * power * rand(0.6, 1.3), vy: -power * rand(0.8, 1.4), rot: 0, vr: rand(-14, 14) });
+    for (let k = 0; k < 2; k++) {
+      debris.push({ kind: 'stick', x: m.x + (k ? 12 : -12), y: gy - 42 * S, vx: dir * power * rand(0.2, 0.9) + rand(-60, 60), vy: -power * rand(0.5, 1.1), rot: rand(0, 3), vr: rand(-10, 10) });
+      debris.push({ kind: 'coal', x: m.x + (k ? 3 : -3), y: gy - 56 * S, vx: rand(-90, 90), vy: -power * rand(0.4, 1), rot: 0, vr: 0 });
+    }
+    for (let k = 0; k < 22; k++) bits.push({ x: m.x + rand(-12, 12), y: gy - rand(5, 55) * S, vx: dir * rand(20, 180) + rand(-80, 80), vy: -rand(60, 320), r: rand(1, 2.6) });
+  }
+
+  // ---- input: tap the snow for a snowman, tap the island to shake it, rub the frost away ----------
+  const finger = { id: null, x: 0, y: 0, sx: 0, sy: 0, moved: false };
+  canvas.addEventListener('pointerdown', (e) => {
+    if (finger.id !== null) return;
+    finger.id = e.pointerId; finger.x = finger.sx = e.clientX; finger.y = finger.sy = e.clientY; finger.moved = false;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* fine without */ }
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== finger.id) return;
+    const x = e.clientX, y = e.clientY;
+    if (Math.hypot(x - finger.sx, y - finger.sy) > 8) finger.moved = true;
+    if (finger.moved) {
+      if (iceLevel > 0.05) wipeFrost(finger.x, finger.y, x, y);
+      const vx = (x - finger.x) * 30;
+      for (const f of flakes) if (Math.abs(f.x - x) < 46 && Math.abs(f.y - y) < 46) f.vx += clamp(vx, -400, 400) * 0.25;
+    }
+    finger.x = x; finger.y = y;
+  });
+  function release(e) {
+    if (e.pointerId !== finger.id) return;
+    finger.id = null;
+    if (finger.moved) return;
+    const x = finger.sx, y = finger.sy;
+    if (x > isl.x0 - 12 && x < isl.x1 + 12 && y > isl.y - 20 && y < isl.y + ISL_H + 14) shakeIsland();
+    else if (y > groundY - 110 * S && y < groundY + 20) buildSnowman(x);
+  }
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+  window.addEventListener('pointerdown', () => { lastInput = T; audio(); }, true);
+  window.addEventListener('keydown', () => { lastInput = T; });
+
+  let islandJolt = 0;
+  function shakeIsland() {
+    islandJolt = 1;
+    for (let i = 0; i < capN; i++) {
+      const amt = cap[i] * capTaper(i), x = isl.x0 + (i + 0.5) * COL;
+      for (let k = 0; k < Math.round(amt / 2.5); k++) bits.push({ x: x + rand(-1, 1), y: islandTop(x) - rand(0, amt), vx: (x - isl.cx) * rand(0.6, 2.2), vy: -rand(40, 200), r: rand(1, 2.4) });
+      cap[i] = 0.6;
+    }
+    if (mini > 0.5) {
+      const x = isl.x1 - 24, y = isl.y;
+      balls.push({ x, y: y - 6, r: 6 * S, vx: rand(40, 120), vy: -160, rot: 0 }, { x, y: y - 16, r: 4.4 * S, vx: rand(60, 160), vy: -220, rot: 0 });
+    }
+    mini = 0;
+    try { navigator.vibrate && navigator.vibrate(12); } catch (e) { /* not allowed here */ }
+  }
+
+  // ---- sound (only after a tap, as browsers require) ------------------------------------------------
+  let ac = null;
+  function audio() {
+    try { if (!ac) ac = new AudioContext(); if (ac.state === 'suspended') ac.resume(); } catch (e) { ac = null; }
+    return ac;
+  }
+  function tone(type, freq, at, peak, len, toFreq) {
+    if (!ac) return;
+    const t0 = ac.currentTime + 0.02 + at, o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t0);
+    if (toFreq) o.frequency.exponentialRampToValueAtTime(toFreq, t0 + len);
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
+    o.connect(g).connect(ac.destination); o.start(t0); o.stop(t0 + len + 0.05);
+  }
+  function bells() {
+    const notes = [2093, 2349, 2637, 3136];
+    for (let i = 0; i < 18; i++) {
+      const f = notes[Math.floor(Math.random() * 4)] * rand(0.985, 1.015), at = i * 0.12 + rand(0, 0.05);
+      tone('triangle', f, at, 0.05, 0.28); tone('sine', f * 2.76, at, 0.015, 0.16);
+    }
+  }
+  const thump = () => { tone('sine', 120, 0, 0.45, 0.35, 45); };
+
+  // ---- update ---------------------------------------------------------------------------------------
+  function update(h) {
+    T += h;
+    // Falling snow.
+    const want = snowing ? flakeTarget() : 0;
+    if (flakes.length < want) for (let k = 0; k < 3 && flakes.length < want; k++) flakes.push(newFlake());
+    const wind = Math.sin(T * 0.21) * 8;
+    for (let k = flakes.length - 1; k >= 0; k--) {
+      const f = flakes[k], py = f.y;
+      f.y += f.vy * h;
+      f.vx *= Math.exp(-2.5 * h);
+      f.x += (Math.sin(T * f.fr + f.ph) * f.sw + f.vx + wind) * h;
+      if (f.x < -10) f.x += W + 20; else if (f.x > W + 10) f.x -= W + 20;
+      let landed = false;
+      if (f.x > isl.x0 + 3 && f.x < isl.x1 - 3 && f.y < isl.y + ISL_H) {
+        const s = islandTop(f.x) - capAt(f.x);
+        if (f.y >= s && py < s + 6) { addCap(f.x, f.r * 2.6); landed = true; }
+      }
+      if (!landed && f.y >= groundY - hAt(f.x)) { addGround(f.x, f.r * 2.6); landed = true; }
+      if (landed || f.y > H + 10) { if (snowing && flakes.length <= want) newFlake(f); else flakes.splice(k, 1); }
+    }
+    relax(gh, 1.4, 0.25); relax(gh, 1.4, 0.25);
+    relax(cap, 1.2, 0.2);
+    let capAvg = 0; for (let i = 0; i < capN; i++) capAvg += cap[i]; capAvg /= capN;
+    mini = capAvg > 5.5 ? Math.min(1, mini + h * 1.5) : mini;
+    islandJolt = Math.max(0, islandJolt - h * 3);
+
+    // Loose snow, snowballs and the bits of snowmen.
+    for (let k = bits.length - 1; k >= 0; k--) {
+      const b = bits[k];
+      b.vy += 800 * h; b.x += b.vx * h; b.y += b.vy * h;
+      if (b.vy > 0 && b.y >= groundY - hAt(b.x)) { if (b.x > 0 && b.x < W) addGround(b.x, b.r * 2); bits.splice(k, 1); }
+      else if (b.y > H || b.x < -20 || b.x > W + 20) bits.splice(k, 1);
+    }
+    const fall = (o, r, bounce) => {
+      o.vy += 1100 * h; o.x += o.vx * h; o.y += o.vy * h;
+      const gy = surf(o.x) - r;
+      if (o.y > gy) {
+        o.y = gy;
+        if (o.vy > 140) o.vy *= -bounce; else o.vy = 0;
+        o.vx *= Math.exp(-3 * h);
+        return true;
+      }
+      return false;
+    };
+    for (let k = balls.length - 1; k >= 0; k--) {
+      const b = balls[k];
+      fall(b, b.r * 0.9, 0.3);
+      b.rot += b.vx * h / b.r;
+      if (b.x < -60 || b.x > W + 60) balls.splice(k, 1);
+    }
+    for (let k = debris.length - 1; k >= 0; k--) {
+      const d = debris[k];
+      if (fall(d, 2, 0.35)) { d.vr *= Math.exp(-6 * h); }
+      d.rot += d.vr * h;
+      if (d.x < -60 || d.x > W + 60) debris.splice(k, 1);
+    }
+    for (const m of snowmen) m.t += h;
+    for (let k = puffs.length - 1; k >= 0; k--) { const p = puffs[k]; p.age += h; p.x += p.vx * h; p.y -= (22 + p.age * 8) * h; if (p.age > 1.4) puffs.splice(k, 1); }
+    for (let k = sparks.length - 1; k >= 0; k--) { const p = sparks[k]; p.age += h; p.x += p.vx * h; p.y += p.vy * h; p.vy += 12 * h; if (p.age > p.life) sparks.splice(k, 1); }
+    for (let k = drips.length - 1; k >= 0; k--) { const p = drips[k]; p.vy += 900 * h; p.y += p.vy * h; if (p.y > groundY - hAt(p.x)) drips.splice(k, 1); }
+    shakeT = Math.max(0, shakeT - h);
+
+    updatePlow(h);
+    updateYeti(h);
+    updateSleigh(h);
+
+    // Ice grows when the screen is left alone, and melts when asked.
+    if (T - lastInput > 9 && iceTarget === 0 && T > noAutoIce) { iceTarget = 1; iceRate = 1 / 16; syncIce(); }
+    iceLevel += clamp(iceTarget - iceLevel, -iceRate * h, iceRate * h);
+    if (iceTarget === 0 && iceLevel > 0.03) {
+      for (let k = 0; k < 2; k++) {
+        const c = icicles[Math.floor(Math.random() * icicles.length)];
+        if (c && Math.random() < h * 30) drips.push({ x: c.x + c.j, y: c.by + icicleLen(c), vy: 40 });
+      }
+    }
+    if (iceLevel === 0 && frostUsed) makeFrost();
+    if (iceLevel > 0.3 && Math.random() < h * 3) {
+      const c = icicles[Math.floor(Math.random() * icicles.length)];
+      if (c) sparks.push({ x: c.x + c.j, y: c.by + icicleLen(c), vx: 0, vy: 0, age: 0, life: 0.6, c: '#ffffff', r: 2.2, star: true });
+    }
+  }
+
+  // ---- Blink's bulldozer ------------------------------------------------------------------------------
+  function startPlow() {
+    if (plow) return;
+    const dir = plowDir; plowDir = -plowDir;
+    plow = { dir, x: dir > 0 ? -70 * S : W + 70 * S, carry: 0, mh: 0, t: 0, dist: 0 };
+    setPressed('plow', true);
+  }
+  function updatePlow(h) {
+    const p = plow;
+    if (!p) return;
+    p.t += h;
+    const sp = 86 * S, dir = p.dir;
+    const oldF = p.x + dir * 47 * S;
+    p.x += dir * sp * h; p.dist += sp * h;
+    const nf = p.x + dir * 47 * S;
+    const i0 = Math.floor(Math.min(oldF, nf) / COL), i1 = Math.floor(Math.max(oldF, nf) / COL);
+    for (let i = i0; i <= i1; i++) if (i >= 0 && i < gh.length && gh[i] > 1.2) { p.carry += gh[i] - 1.2; gh[i] = 1.2; }
+    p.mh = Math.min(30 * S, p.carry > 0 ? 3 + Math.sqrt(p.carry * COL) * 0.55 : 0);
+    const mw = 10 + p.mh * 1.7;
+    p.mw = mw;
+    const gy = groundY - 1;
+    if (p.carry > 40 && Math.random() < h * 14) {
+      bits.push({ x: nf + dir * mw * rand(0.2, 0.6), y: gy - p.mh * rand(0.7, 1), vx: dir * rand(50, 170), vy: -rand(90, 230), r: rand(1, 2.4) });
+    }
+    // It pushes everything in front of the blade: snowballs, the carrot, and any snowman in the way.
+    const pushX = nf + dir * mw * 0.62;
+    const push = (o, r) => {
+      if ((o.x - p.x) * dir > 0 && (o.x - pushX) * dir < r) {
+        const nx = pushX + dir * r;
+        o.rot += (nx - o.x) / Math.max(2, r); o.x = nx; o.vx = dir * sp;
+      }
+    };
+    for (const b of balls) push(b, b.r);
+    for (const d of debris) push(d, 3);
+    for (const m of snowmen.slice()) if ((m.x - p.x) * dir > 0 && (m.x - nf) * dir < 16 * S) { burst(m, dir, 220); thump(); }
+    if (Math.random() < h * 7) puffs.push({ x: p.x + dir * 14 * S, y: gy - 44 * S, vx: -dir * 10, age: 0, r: rand(2, 3.5) });
+    if ((dir > 0 && p.x > W + 160 * S + mw) || (dir < 0 && p.x < -160 * S - mw)) { plow = null; setPressed('plow', false); }
+  }
+  function rrect(c, x, y, w, h, r) {
+    c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+  }
+  function drawPlow(p) {
+    const gy = groundY - 1, dir = p.dir, nf = p.x + dir * 47 * S;
+    // The snow it is pushing.
+    if (p.mh > 0.5) {
+      const mh = p.mh, mw = p.mw;
+      const g = ctx.createLinearGradient(0, gy - mh, 0, gy);
+      g.addColorStop(0, SNOW_TOP); g.addColorStop(1, SNOW_LOW);
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.moveTo(nf - dir * 3, gy); ctx.lineTo(nf - dir * 2, gy - mh * 0.9);
+      ctx.bezierCurveTo(nf + dir * mw * 0.35, gy - mh * 1.12, nf + dir * mw * 0.8, gy - mh * 0.5, nf + dir * mw, gy);
+      ctx.closePath(); ctx.fill();
+      for (let k = 0; k < 4; k++) {
+        const u = 0.15 + k * 0.2, wob = Math.sin(p.dist * 0.08 + k * 2) * 1.2;
+        ctx.beginPath(); ctx.arc(nf + dir * mw * u, gy - mh * (0.95 - u * 0.6) + wob, 2 + mh * 0.09, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.save();
+    ctx.translate(p.x, gy); ctx.scale(dir * S, S);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    // Tracks.
+    rrect(ctx, -38, -16, 64, 16, 8); ctx.fillStyle = '#000'; ctx.fill(); ctx.strokeStyle = LINE; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.save(); rrect(ctx, -35, -13, 58, 10, 5); ctx.setLineDash([2.5, 3.5]); ctx.lineDashOffset = -p.dist / S; ctx.strokeStyle = DETAIL; ctx.lineWidth = 1; ctx.stroke(); ctx.restore();
+    ctx.strokeStyle = DETAIL; ctx.lineWidth = 1;
+    for (const wx of [-29, -17, -5, 7, 18]) {
+      const a = p.dist / S / 5;
+      ctx.beginPath(); ctx.arc(wx, -8, 3.6, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(wx + Math.cos(a) * 3.6, -8 + Math.sin(a) * 3.6); ctx.lineTo(wx - Math.cos(a) * 3.6, -8 - Math.sin(a) * 3.6); ctx.stroke();
+    }
+    // The body rumbles a little.
+    ctx.translate(0, Math.sin(p.t * 22) * 0.6);
+    // Arm and blade.
+    ctx.strokeStyle = LINE; ctx.lineWidth = 4.4; ctx.beginPath(); ctx.moveTo(14, -24); ctx.lineTo(36, -15); ctx.stroke();
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(14, -24); ctx.lineTo(36, -15); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(33, -37); ctx.lineTo(39.5, -38); ctx.quadraticCurveTo(41, -16, 47, 0); ctx.lineTo(37.5, 0); ctx.quadraticCurveTo(32, -17, 33, -37); ctx.closePath();
+    ctx.fillStyle = '#000'; ctx.fill(); ctx.strokeStyle = LINE; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.strokeStyle = DETAIL; ctx.beginPath(); ctx.moveTo(35.5, -30); ctx.quadraticCurveTo(37, -14, 41, -3); ctx.stroke();
+    // Exhaust.
+    rrect(ctx, 11, -43, 4.5, 12, 1.5); ctx.fillStyle = '#000'; ctx.fill(); ctx.strokeStyle = LINE; ctx.stroke();
+    // Hood and cab floor.
+    ctx.beginPath(); ctx.moveTo(-34, -16); ctx.lineTo(-34, -37); ctx.lineTo(-5, -37); ctx.lineTo(-1, -31); ctx.lineTo(21, -31); ctx.lineTo(24, -16); ctx.closePath();
+    ctx.fillStyle = '#000'; ctx.fill(); ctx.strokeStyle = LINE; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.strokeStyle = DETAIL; ctx.lineWidth = 1;
+    for (const gx of [6, 11, 16]) { ctx.beginPath(); ctx.moveTo(gx, -27); ctx.lineTo(gx, -20); ctx.stroke(); }
+    // Roll cage.
+    ctx.strokeStyle = LINE; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-32, -37); ctx.lineTo(-32, -67); ctx.moveTo(-7, -37); ctx.lineTo(-6, -67); ctx.stroke();
+    rrect(ctx, -36, -71, 33, 5, 2.5); ctx.fillStyle = '#000'; ctx.fill(); ctx.lineWidth = 1.2; ctx.stroke();
+    // The beacon on the roof, blinking pink.
+    const on = (p.t % 0.8) < 0.4;
+    ctx.save(); ctx.beginPath(); ctx.arc(-19.5, -71, 3.2, Math.PI, 0); ctx.closePath();
+    ctx.fillStyle = on ? ACCENT : '#3a2a31'; if (on) { ctx.shadowColor = ACCENT; ctx.shadowBlur = 14; } ctx.fill(); ctx.restore();
+    // Blink drives it, bobbing along and looking where it is going.
+    drawBlink(-19.5, -50 + Math.sin(p.t * 9) * 1.1, 12.5, 0.6);
+    ctx.restore();
+  }
+
+  // ---- Blink, as when it is thrown on the line flick page: black ball, faint rim, pink glow, white face -----
+  function facePath(cx, cy, rx, top, bottom) {
+    const K = 0.5523, t = cy - top, b = cy + bottom;
+    return new Path2D(
+      `M${cx - rx} ${cy}C${cx - rx} ${cy - K * top} ${cx - K * rx} ${t} ${cx} ${t}` +
+      `C${cx + K * rx} ${t} ${cx + rx} ${cy - K * top} ${cx + rx} ${cy}` +
+      `C${cx + rx} ${cy + K * bottom} ${cx + K * rx} ${b} ${cx} ${b}` +
+      `C${cx - K * rx} ${b} ${cx - rx} ${cy + K * bottom} ${cx - rx} ${cy}Z`);
+  }
+  const FACE_CALM = [facePath(14, 12, 3.3, 2.5, 2.5), facePath(26, 12, 3.3, 2.5, 2.5), facePath(20, 19.6, 2.6, -1.5, 1.5)];
+  const FACE_BLINK = [facePath(14, 12, 3.3, 0.5, 0.5), facePath(26, 12, 3.3, 0.5, 0.5), FACE_CALM[2]];
+  const FACE_SHOCK = [facePath(14, 11.5, 3.3, 3, 3), facePath(26, 11.5, 3.3, 3, 3), facePath(20, 20.5, 2.2, 2.2, 2.2)];
+  const blinking = (t) => (t % 3.2) < 0.12;
+  function drawFace(x, y, size, face) {
+    const s = size / 46 * 1.05;
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.translate(-20, -15.5);
+    ctx.fillStyle = '#fff';
+    for (const p of face || (blinking(T) ? FACE_BLINK : FACE_CALM)) ctx.fill(p);
+    ctx.restore();
+  }
+  function drawBlink(x, y, r, look, face) {
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = ACCENT; ctx.shadowColor = 'rgba(255, 143, 180, 0.35)'; ctx.shadowBlur = 16; ctx.fill();
+    ctx.shadowBlur = 0; ctx.fillStyle = '#000'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.restore();
+    drawFace(x + (look || 0) * r * 0.22, y, r * 2, face);
+  }
+  function santaHat(x, y, r, tilt) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(tilt);
+    ctx.beginPath(); ctx.moveTo(-r * 0.85, 0); ctx.quadraticCurveTo(-r * 0.3, -r * 1.5, -r * 1.25, -r * 1.25); ctx.quadraticCurveTo(r * 0.4, -r * 1.7, r * 0.85, 0); ctx.closePath();
+    ctx.fillStyle = '#e8384f'; ctx.fill();
+    rrect(ctx, -r * 0.95, -r * 0.18, r * 1.9, r * 0.42, r * 0.2); ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.beginPath(); ctx.arc(-r * 1.25, -r * 1.25, r * 0.28, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  // ---- the yeti that comes for your snowman -------------------------------------------------------------
+  function startYeti() {
+    if (yeti) return;
+    let target = null;
+    if (snowmen.length) target = snowmen[Math.floor(Math.random() * snowmen.length)];
+    else target = buildSnowman(rand(W * 0.3, W * 0.7)) || buildSnowman(W / 2, true);
+    if (!target) return;
+    const dir = target.x < W / 2 ? 1 : -1;
+    yeti = { x: dir > 0 ? -50 * S : W + 50 * S, dir, state: 'wait', t: 0, target, walk: 0, arms: 0, hop: 0 };
+    setPressed('yeti', true);
+  }
+  function updateYeti(h) {
+    const y = yeti;
+    if (!y) return;
+    y.t += h;
+    const sp = 78 * S;
+    if (y.state === 'wait') { if (y.target.t > 1.6 || y.t > 1.4) { y.state = 'in'; y.t = 0; } return; }
+    if (y.state === 'in') {
+      if (!snowmen.includes(y.target)) {
+        const next = snowmen.find((m) => (m.x - y.x) * y.dir > 0);
+        if (next) y.target = next; else { y.state = 'out'; y.dir = -y.dir; return; }
+      }
+      y.x += y.dir * sp * h; y.walk += h * 9; y.arms = 0;
+      if (Math.abs(y.x - y.target.x) < 30 * S) { y.state = 'raise'; y.t = 0; }
+    } else if (y.state === 'raise') {
+      y.arms = ease(y.t / 0.5);
+      if (y.t > 0.6) { y.state = 'slam'; y.t = 0; }
+    } else if (y.state === 'slam') {
+      y.arms = 1 - ease(y.t / 0.1) * 1.3;
+      if (y.t > 0.1) {
+        burst(y.target, y.dir, 230); shakeT = 0.35; thump();
+        try { navigator.vibrate && navigator.vibrate(30); } catch (e) { /* not allowed here */ }
+        y.state = 'cheer'; y.t = 0;
+      }
+    } else if (y.state === 'cheer') {
+      y.arms = 0.75 + Math.sin(y.t * 18) * 0.25; y.hop = Math.abs(Math.sin(y.t * 9)) * 9 * S;
+      if (y.t > 1) { y.state = 'out'; y.t = 0; y.dir = -y.dir; y.hop = 0; }
+    } else if (y.state === 'out') {
+      y.x += y.dir * sp * 1.25 * h; y.walk += h * 11; y.arms = 0;
+      if (y.x < -80 * S || y.x > W + 80 * S) { yeti = null; setPressed('yeti', false); }
+    }
+  }
+  const FUR = Array.from({ length: 30 }, (_, k) => (k % 2 ? 1.08 : 0.94) + Math.random() * 0.05);
+  function furBlob(cx, cy, rx, ry, rot) {
+    ctx.beginPath();
+    for (let k = 0; k <= 30; k++) {
+      const a = k / 30 * Math.PI * 2, f = FUR[k % 30];
+      const x = Math.cos(a) * rx * f, y = Math.sin(a) * ry * f;
+      const px = cx + x * Math.cos(rot) - y * Math.sin(rot), py = cy + x * Math.sin(rot) + y * Math.cos(rot);
+      k ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    }
+    ctx.closePath();
+  }
+  function drawYeti(y) {
+    if (y.state === 'wait') return;
+    const gy = groundY - Math.min(hAt(y.x), 14) * 0.5 - y.hop;
+    ctx.save(); ctx.translate(y.x, gy); ctx.scale(y.dir * S, S);
+    ctx.lineJoin = 'round';
+    const fur = ctx.createLinearGradient(0, -80, 0, 0);
+    fur.addColorStop(0, '#ffffff'); fur.addColorStop(1, '#c9d3e6');
+    const walking = y.state === 'in' || y.state === 'out';
+    const step = walking ? Math.sin(y.walk) : 0;
+    ctx.strokeStyle = 'rgba(160, 176, 210, 0.7)'; ctx.lineWidth = 1;
+    // Legs.
+    for (const [lx, s] of [[-9, 1], [9, -1]]) { furBlob(lx + step * 3 * s, -8 - Math.max(0, step * s) * 4, 7, 9, 0); ctx.fillStyle = fur; ctx.fill(); ctx.stroke(); }
+    // Back arm.
+    const armA = (base) => Math.PI / 2 - 0.25 + (-Math.PI - 0.1) * y.arms + base;
+    const arm = (sx, sy, a) => { furBlob(sx + Math.cos(a) * 11, sy + Math.sin(a) * 11, 13, 6, a); ctx.fillStyle = fur; ctx.fill(); ctx.stroke(); };
+    arm(-14, -48, armA(walking ? -step * 0.35 : 0.15));
+    // Body.
+    furBlob(0, -38, 22, 28, 0); ctx.fillStyle = fur; ctx.fill(); ctx.stroke();
+    // Face.
+    ctx.beginPath(); ctx.ellipse(5, -46, 12, 10, 0, 0, Math.PI * 2); ctx.fillStyle = '#2b3140'; ctx.fill();
+    const angry = y.state === 'raise' || y.state === 'slam';
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(0, -49, 3, 0, Math.PI * 2); ctx.arc(10, -49, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(1.2, -48.6, 1.5, 0, Math.PI * 2); ctx.arc(11.2, -48.6, 1.5, 0, Math.PI * 2); ctx.fill();
+    if (angry) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(-3, -54.5); ctx.lineTo(3, -52.5); ctx.moveTo(13, -54.5); ctx.lineTo(7, -52.5); ctx.stroke(); }
+    const open = y.state === 'in' || y.state === 'out' ? 0.25 : 1;
+    ctx.beginPath(); ctx.ellipse(5.5, -40, 5, 2 + open * 2.2, 0, 0, Math.PI * 2); ctx.fillStyle = '#5a1f2a'; ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.moveTo(2, -41.5 - open * 1.4); ctx.lineTo(3.6, -38.2); ctx.lineTo(5, -41.5 - open * 1.4); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(6.5, -41.5 - open * 1.4); ctx.lineTo(8, -38.2); ctx.lineTo(9.4, -41.5 - open * 1.4); ctx.fill();
+    // Front arm.
+    ctx.strokeStyle = 'rgba(160, 176, 210, 0.7)'; ctx.lineWidth = 1;
+    arm(14, -46, armA(walking ? step * 0.35 : -0.1));
+    // Santa hat, flopping as it walks.
+    santaHat(0, -63, 15, -0.15 + step * 0.06);
+    ctx.restore();
+  }
+
+  // ---- Blink's sleigh -------------------------------------------------------------------------------------
+  function startSleigh() {
+    if (sleigh) return;
+    sleigh = { t: 0, dur: 7.5 };
+    setPressed('sleigh', true);
+    bells();
+  }
+  function updateSleigh(h) {
+    const s = sleigh;
+    if (!s) return;
+    s.t += h;
+    const x = sleighX(s);
+    if (x > -40 && x < W + 40) {
+      for (let k = 0; k < 2; k++) {
+        const c = ['#f4dcae', ACCENT, '#ffffff'][Math.floor(Math.random() * 3)];
+        sparks.push({ x: x - 30 * S + rand(-4, 4), y: skyY(x) + 6 * S + rand(-3, 3), vx: rand(-30, 0), vy: rand(6, 26), age: 0, life: rand(0.9, 1.6), c, r: rand(1, 2.4), star: Math.random() < 0.35 });
+      }
+    }
+    if (s.t > s.dur) { sleigh = null; setPressed('sleigh', false); }
+  }
+  const sleighX = (s) => -300 * S + (s.t / s.dur) * (W + 600 * S);
+  const skyY = (x) => minY() + Math.min(H * 0.2, 170) + 20 + Math.sin(x / Math.max(W, 300) * Math.PI * 2.4) * 16 - (x / Math.max(W, 1)) * 18;
+  function drawReindeer(x, y, phase, red) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(S, S);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // Legs, galloping.
+    ctx.strokeStyle = LINE; ctx.lineWidth = 1.6;
+    const fa = Math.sin(phase) * 0.75 + 0.35, ba = Math.sin(phase + Math.PI) * 0.75 - 0.35;
+    for (const [lx, a, o] of [[8, fa, 0], [5, fa + 0.4, 0], [-8, ba, 0], [-11, ba - 0.4, 0]]) {
+      ctx.beginPath(); ctx.moveTo(lx, 3 + o); ctx.lineTo(lx + Math.sin(a) * 11, 3 + Math.cos(a) * 11); ctx.stroke();
+    }
+    // Antlers.
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(16, -16); ctx.lineTo(13, -26); ctx.moveTo(14.2, -22); ctx.lineTo(9.5, -24); ctx.moveTo(13.6, -24.5); ctx.lineTo(16, -29);
+    ctx.moveTo(18, -16); ctx.lineTo(19, -25); ctx.moveTo(18.6, -21.5); ctx.lineTo(23, -24); ctx.stroke();
+    // Neck, body, head.
+    ctx.fillStyle = '#000'; ctx.strokeStyle = LINE; ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(6, -4); ctx.lineTo(13, -15); ctx.lineTo(18, -13); ctx.lineTo(13, -1); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, 0, 13, 6.5, -0.05, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(19, -14, 6.5, 4, 0.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-12, -3); ctx.lineTo(-17, -7); ctx.lineTo(-13, -1); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(19.5, -15.2, 0.9, 0, Math.PI * 2); ctx.fill();
+    // Collar with a little gold bell.
+    ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(8, -6); ctx.lineTo(12, -3); ctx.stroke();
+    ctx.fillStyle = '#f4dcae'; ctx.beginPath(); ctx.arc(11, -1.5, 1.6, 0, Math.PI * 2); ctx.fill();
+    if (red) { ctx.save(); ctx.fillStyle = '#ff4d5e'; ctx.shadowColor = '#ff4d5e'; ctx.shadowBlur = 10; ctx.beginPath(); ctx.arc(25.2, -12.6, 2.4, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
+    ctx.restore();
+  }
+  function drawSleigh(s) {
+    const x = sleighX(s), y = skyY(x), ph = T * 13;
+    const deer = [0, 1, 2].map((k) => { const dx = x + (62 + k * 44) * S; return [dx, skyY(dx) - 6 * S]; });
+    // Reins.
+    ctx.strokeStyle = 'rgba(244, 220, 174, 0.55)'; ctx.lineWidth = 1;
+    for (const [dx, dy] of deer) { ctx.beginPath(); ctx.moveTo(x + 26 * S, y - 10 * S); ctx.quadraticCurveTo((x + dx) / 2, y + 4 * S, dx + 9 * S, dy - 4 * S); ctx.stroke(); }
+    deer.forEach(([dx, dy], k) => drawReindeer(dx, dy, ph + k * 0.9, k === 2));
+    ctx.save(); ctx.translate(x, y); ctx.scale(S, S);
+    // A present in the back.
+    rrect(ctx, -27, -22, 12, 12, 1.5); ctx.fillStyle = '#000'; ctx.fill(); ctx.strokeStyle = LINE; ctx.lineWidth = 1; ctx.stroke();
+    ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(-21, -22); ctx.lineTo(-21, -10); ctx.moveTo(-27, -16); ctx.lineTo(-15, -16); ctx.stroke();
+    ctx.restore();
+    // Blink rides it, in a Santa hat.
+    const by = y - 21 * S + Math.sin(T * 7) * 1.2;
+    drawBlink(x - 4 * S, by, 11 * S, 0.5);
+    santaHat(x - 4 * S, by - 8.5 * S, 9 * S, -0.3);
+    ctx.save(); ctx.translate(x, y); ctx.scale(S, S); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-28, 0); ctx.lineTo(22, 0); ctx.quadraticCurveTo(32, 0, 32, -10); ctx.quadraticCurveTo(32, -17, 25, -14.5);
+    ctx.lineTo(16, -10); ctx.lineTo(-22, -10); ctx.lineTo(-27, -27); ctx.quadraticCurveTo(-35, -30, -35, -22); ctx.closePath();
+    ctx.fillStyle = '#000'; ctx.fill(); ctx.strokeStyle = LINE; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.strokeStyle = 'rgba(244, 220, 174, 0.7)'; ctx.beginPath(); ctx.moveTo(-21, -7); ctx.lineTo(17, -7); ctx.stroke();
+    ctx.strokeStyle = LINE; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(-31, 7); ctx.lineTo(27, 7); ctx.quadraticCurveTo(38, 7, 36, -2); ctx.moveTo(-18, 0); ctx.lineTo(-18, 7); ctx.moveTo(12, 0); ctx.lineTo(12, 7); ctx.stroke();
+    ctx.restore();
+  }
+
+  // ---- drawing --------------------------------------------------------------------------------------------
+  function ball(x, y, r) {
+    const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, 0, x, y, r * 1.1);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#c8d2e6');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  function drawSnowman(x, gy, sc, p, fd) {
+    ctx.save(); ctx.translate(x, gy); ctx.scale(sc, sc);
+    const pb = ease(p / 0.4), pm = ease((p - 0.4) / 0.25), ph = ease((p - 0.65) / 0.2), pf = ease((p - 0.85) / 0.15);
+    if (pb > 0) ball(0, -15 * pb, 15 * pb);
+    if (pm > 0) ball(0, -38 - (1 - pm) * 70, 11);
+    if (ph > 0) ball(0, -54 - (1 - ph) * 70, 8);
+    if (pf > 0) {
+      ctx.save(); ctx.translate(0, -45); ctx.scale(pf, pf); ctx.translate(0, 45);
+      ctx.strokeStyle = '#8a6a4e'; ctx.lineWidth = 1.8; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-9, -40); ctx.lineTo(-24, -50); ctx.moveTo(-20, -47.5); ctx.lineTo(-22, -55);
+      ctx.moveTo(9, -40); ctx.lineTo(24, -49); ctx.moveTo(20, -46.6); ctx.lineTo(25, -44); ctx.stroke();
+      rrect(ctx, -9, -48.5, 18, 4.2, 2); ctx.fillStyle = ACCENT; ctx.fill();
+      ctx.save(); ctx.translate(-fd * 4, -46); ctx.rotate(fd * 0.15); rrect(ctx, -2, 0, 4.4, 10, 1.5); ctx.fill(); ctx.restore();
+      ctx.fillStyle = '#16151a';
+      for (const [cx, cy, r] of [[-3, -57, 1.4], [3, -57, 1.4], [0, -36, 1.3], [0, -31, 1.3], [-3.2, -51.6, 0.7], [-1.1, -50.9, 0.7], [1.1, -50.9, 0.7], [3.2, -51.6, 0.7]]) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = '#ff9a3d'; ctx.beginPath(); ctx.moveTo(0, -55.6); ctx.lineTo(fd * 10, -54); ctx.lineTo(0, -52.8); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  function drawDebris(d) {
+    ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(d.rot);
+    if (d.kind === 'carrot') { ctx.fillStyle = '#ff9a3d'; ctx.beginPath(); ctx.moveTo(-3 * S, -1.6 * S); ctx.lineTo(7 * S, 0); ctx.lineTo(-3 * S, 1.6 * S); ctx.closePath(); ctx.fill(); }
+    else if (d.kind === 'stick') { ctx.strokeStyle = '#8a6a4e'; ctx.lineWidth = 1.8; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(-8 * S, 0); ctx.lineTo(8 * S, 0); ctx.moveTo(3 * S, 0); ctx.lineTo(6 * S, -4 * S); ctx.stroke(); }
+    else { ctx.fillStyle = '#16151a'; ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(0, 0, 1.8 * S, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+    ctx.restore();
+  }
+  function drawFlakes(small) {
+    ctx.fillStyle = small ? 'rgba(255, 255, 255, 0.5)' : 'rgba(255, 255, 255, 0.92)';
+    ctx.beginPath();
+    for (const f of flakes) { if ((f.r < 1.5) !== small) continue; ctx.moveTo(f.x + f.r, f.y); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); }
+    ctx.fill();
+  }
+  function drawIsland() {
+    const jx = Math.sin(T * 70) * 2.2 * islandJolt;
+    ctx.save(); ctx.translate(jx, 0);
+    rrect(ctx, isl.x0, isl.y, ISL_W, ISL_H, ISL_H / 2);
+    ctx.fillStyle = '#000'; ctx.fill(); ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)'; ctx.lineWidth = 1; ctx.stroke();
+    drawFace(isl.cx, isl.y + ISL_H / 2, 24, islandJolt > 0.2 ? FACE_SHOCK : null);
+    // The snow on top of it.
+    const g = ctx.createLinearGradient(0, isl.y - 12, 0, isl.y + 4);
+    g.addColorStop(0, SNOW_TOP); g.addColorStop(1, SNOW_LOW);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    const x0 = isl.x0 + 1.5, x1 = isl.x1 - 1.5;
+    ctx.moveTo(x0, islandTop(x0));
+    for (let i = 0; i < capN; i++) { const x = isl.x0 + (i + 0.5) * COL; ctx.lineTo(x, islandTop(x) - cap[i] * capTaper(i)); }
+    ctx.lineTo(x1, islandTop(x1));
+    for (let x = x1; x >= x0; x -= 3) ctx.lineTo(x, islandTop(x) + 0.5);
+    ctx.closePath(); ctx.fill();
+    if (mini > 0) {
+      const mx = isl.x1 - 24;
+      drawSnowman(mx, islandTop(mx) - capAt(mx) * 0.7, 0.42 * ease(mini) + 0.0001, 1, -1);
+    }
+    ctx.restore();
+  }
+  function drawIce() {
+    if (iceLevel <= 0.001) return;
+    // A thin glaze along the top edge.
+    ctx.fillStyle = `rgba(225, 238, 255, ${0.5 * ease(iceLevel)})`;
+    ctx.fillRect(0, minY(), W, 2.5 * ease(iceLevel * 2));
+    for (const c of icicles) {
+      const len = icicleLen(c);
+      if (len < 0.5) continue;
+      const g = ctx.createLinearGradient(0, c.by, 0, c.by + len);
+      g.addColorStop(0, 'rgba(240, 248, 255, 0.95)'); g.addColorStop(0.6, 'rgba(200, 225, 255, 0.55)'); g.addColorStop(1, 'rgba(190, 220, 255, 0.12)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.moveTo(c.x - c.w / 2, c.by); ctx.lineTo(c.x + c.w / 2, c.by);
+      ctx.quadraticCurveTo(c.x + c.w * 0.25, c.by + len * 0.6, c.x + c.j, c.by + len);
+      ctx.quadraticCurveTo(c.x - c.w * 0.25, c.by + len * 0.6, c.x - c.w / 2, c.by);
+      ctx.fill();
+    }
+  }
+  function drawGround() {
+    const n = gh.length;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, groundY + 0.5); ctx.lineTo(W, groundY + 0.5); ctx.stroke();
+    const g = ctx.createLinearGradient(0, groundY - 40 * S, 0, groundY);
+    g.addColorStop(0, SNOW_TOP); g.addColorStop(1, SNOW_LOW);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(0, groundY);
+    let px = 0, py = groundY - gh[0];
+    ctx.lineTo(px, py);
+    for (let i = 1; i < n; i++) {
+      const x = i * COL, y = groundY - gh[i];
+      ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
+      px = x; py = y;
+    }
+    ctx.lineTo(W, py); ctx.lineTo(W, groundY); ctx.closePath(); ctx.fill();
+  }
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    if (shakeT > 0) { const a = 6 * shakeT / 0.35; ctx.translate(rand(-a, a), rand(-a, a)); }
+
+    drawFlakes(true);
+    drawIce();
+    drawIsland();
+    if (sleigh) drawSleigh(sleigh);
+    for (const p of sparks) {
+      const a = Math.max(0, 1 - p.age / p.life);
+      ctx.globalAlpha = a; ctx.fillStyle = p.c;
+      if (p.star) {
+        const r = p.r * (0.6 + a);
+        ctx.beginPath(); ctx.moveTo(p.x, p.y - r * 1.6); ctx.lineTo(p.x + r * 0.35, p.y - r * 0.35); ctx.lineTo(p.x + r * 1.6, p.y);
+        ctx.lineTo(p.x + r * 0.35, p.y + r * 0.35); ctx.lineTo(p.x, p.y + r * 1.6); ctx.lineTo(p.x - r * 0.35, p.y + r * 0.35);
+        ctx.lineTo(p.x - r * 1.6, p.y); ctx.lineTo(p.x - r * 0.35, p.y - r * 0.35); ctx.closePath(); ctx.fill();
+      } else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r * a, 0, Math.PI * 2); ctx.fill(); }
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgba(200, 228, 255, 0.85)';
+    for (const p of drips) { ctx.beginPath(); ctx.ellipse(p.x, p.y, 1.1, 2.2, 0, 0, Math.PI * 2); ctx.fill(); }
+
+    drawGround();
+    for (const m of snowmen) drawSnowman(m.x, surf(m.x), S, m.t / 1.6, m.face);
+    for (const b of balls) {
+      ball(b.x, b.y, b.r);
+      ctx.strokeStyle = 'rgba(150, 165, 200, 0.5)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 0.55, b.rot, b.rot + 1.2); ctx.stroke();
+    }
+    for (const d of debris) drawDebris(d);
+    if (yeti) drawYeti(yeti);
+    for (const p of puffs) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${0.16 * (1 - p.age / 1.4)})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r + p.age * 6, 0, Math.PI * 2); ctx.fill();
+    }
+    if (plow) drawPlow(plow);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.beginPath();
+    for (const b of bits) { ctx.moveTo(b.x + b.r, b.y); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); }
+    ctx.fill();
+    drawFlakes(false);
+
+    // Frost over everything, rubbed away where the finger goes.
+    const fa = ease((iceLevel - 0.1) / 0.9);
+    if (fa > 0.01) { ctx.globalAlpha = fa; ctx.drawImage(frost, 0, 0, W, H); ctx.globalAlpha = 1; }
+  }
+
+  // ---- loop -----------------------------------------------------------------------------------------------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(1 / 30, Math.max(0, (now - last) / 1000));
+    last = now;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  // ---- buttons ----------------------------------------------------------------------------------------------
+  const setPressed = (id, v) => document.getElementById(id).setAttribute('aria-pressed', String(v));
+  function syncIce() { setPressed('ice', iceTarget === 1); }
+  document.getElementById('snow').addEventListener('click', () => { snowing = !snowing; setPressed('snow', snowing); });
+  document.getElementById('plow').addEventListener('click', startPlow);
+  document.getElementById('man').addEventListener('click', () => {
+    for (let k = 0; k < 12; k++) if (buildSnowman(rand(40, W - 40))) return;
+  });
+  document.getElementById('yeti').addEventListener('click', startYeti);
+  document.getElementById('sleigh').addEventListener('click', startSleigh);
+  document.getElementById('ice').addEventListener('click', () => {
+    if (iceTarget === 1) { iceTarget = 0; iceRate = 1 / 2.4; noAutoIce = T + 20; }
+    else { iceTarget = 1; iceRate = 1 / 3; }
+    syncIce();
+  });
+
+  window.addEventListener('resize', resize);
+  try { new ResizeObserver(() => resize()).observe(bar); } catch (e) { /* resize event is enough */ }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(resize);
+  resize();
+  for (let k = 0; k < flakeTarget(); k++) flakes.push(newFlake(null, true));
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
