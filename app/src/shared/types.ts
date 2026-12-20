@@ -414,8 +414,10 @@ export interface IslandState {
   faceOnly: boolean;
   /** The idle island is a thin line right now, because the window in front lies under it. */
   tucked: boolean;
-  /** The island has been thrown and is flying to an edge (shown as Blink's face). */
+  /** The island is being pulled or thrown: the fling overlay draws it, and the island's own content is hidden. */
   flying?: boolean;
+  /** It came back from a throw as the line (pink): the island shows the line a moment, so the handover is seamless. */
+  landedLine?: boolean;
   /** Where the island sits now: which way it opens, and whether it is away from the screen edge. */
   place: { edge: Edge; floating: boolean };
   /** `season`: it is the festive season (the Winter tab shows). `on`: winter is on the desktop now. */
@@ -479,6 +481,39 @@ export interface StartupApp {
 }
 
 /** What the main process tells the winter overlay. Positions are in the overlay's own pixels. */
+/** From the island page: a press became a pull (`start`), the pointer moved, or it let go. Island page pixels. */
+export type FlingInput =
+  | { type: 'start'; rect: { x: number; y: number; width: number; height: number }; line: boolean; down: { x: number; y: number }; x: number; y: number }
+  | { type: 'move'; x: number; y: number }
+  | { type: 'up'; x: number; y: number; vx: number; vy: number };
+
+/** From main to the fling overlay, in the overlay's own pixels. */
+export type FlingMessage =
+  | {
+    type: 'start';
+    bounds: { W: number; H: number; minX: number; maxX: number; minY: number; maxY: number; alongMin: number; alongMax: number };
+    /** The edge the island sits on, or null when it was left in the middle of the screen. */
+    edge: 'top' | 'bottom' | null;
+    rect: { x: number; y: number; width: number; height: number };
+    /** It is the line (pink), not the pill or the face (black). */
+    line: boolean;
+    down: { x: number; y: number };
+    x: number;
+    y: number;
+    /** Where the island page's (0, 0) is on the overlay: the moves and the release come in the island page's pixels. */
+    origin: { x: number; y: number };
+  }
+  /** The pointer, in the island page's pixels (straight from the island page, or forwarded by main). */
+  | { type: 'move'; x: number; y: number }
+  | { type: 'up'; x: number; y: number; vx: number; vy: number }
+  | { type: 'clear' };
+
+/** From the fling overlay to main. */
+export type FlingReport =
+  | { type: 'ready' }
+  | { type: 'shown' }
+  | { type: 'landed'; edge: 'top' | 'bottom'; x: number; line: boolean };
+
 export type FestiveMessage =
   | {
     type: 'scene';
@@ -528,9 +563,11 @@ export interface HeloApi {
   onConvertJob(fn: (job: { id: string; bytes: Uint8Array; mime: string; to: ConvertFormat }) => void): () => void;
   ready(): void;
   hover(on: boolean): void;
-  /** The island follows the pointer from now on (true) or stays where it is (false). */
-  /** Dragging the island starts or ends; at the end, how fast the pointer was moving (px/s), measured in the page. */
-  drag(on: boolean, fling?: { vx: number; vy: number }): void;
+  /**
+   * Pulling and throwing the island: the island window stays where it is (it keeps the pointer) and streams the
+   * pointer to the fling overlay, which draws and moves it. Positions are in the island page's own pixels.
+   */
+  fling(msg: FlingInput): void;
   /** Locks or unlocks the island's position. */
   setLocked(on: boolean): void;
   panel(open: boolean): void;
@@ -585,6 +622,10 @@ export interface HeloApi {
   // Winter overlay window
   onFestive(fn: (msg: FestiveMessage) => void): () => void;
   festiveReady(): void;
+  // Fling overlay window (the line being pulled and thrown)
+  onFling(fn: (msg: FlingMessage) => void): () => void;
+  /** `shown`: the overlay draws the line now (the island can hide its own). `landed`: it settled on an edge. */
+  flingReport(msg: FlingReport): void;
   /** The island leaves the screen: for a minute, or (`forever`) until it is shown again from the tray. */
   stepAside(forever: boolean): void;
   quit(): void;

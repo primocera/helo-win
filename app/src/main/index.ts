@@ -1,7 +1,7 @@
 // Main process: owns the island window, the settings window, the tray, the
 // local bridge for agent hooks, the Windows helper and all persisted data.
 import {
-  app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage, globalShortcut, clipboard, safeStorage,
+  app, BrowserWindow, MessageChannelMain, Tray, Menu, ipcMain, screen, shell, nativeImage, globalShortcut, clipboard, safeStorage,
   powerSaveBlocker, powerMonitor, ClipboardItem, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents,
 } from 'electron';
 import path from 'node:path';
@@ -49,7 +49,7 @@ import { transcribe, cleanGroqKey, GroqError } from './groq';
 import { isFestiveSeason, seasonYear, shouldAnnounce, eveningPlowDue, nextSleighMs, windowLedge, groundY, FROST_IDLE_S, FESTIVE_ACTIONS, type FestiveAction, type Ledge } from './festive';
 import { parseWebMessage, trackerEvent, webBanner, pairingCode, chromePath, WEB_SOURCE, WEB_SILENCE_MS, PAIR_WINDOW_MS } from './webchat';
 import type {
-  AgentName, Banner, Behavior, FestiveMessage, ConnectionState, ConvertFormat, FinishedItem, IslandState, PermissionView, Settings, SettingsInfo,
+  AgentName, Banner, Behavior, FestiveMessage, FlingInput, FlingMessage, ConnectionState, ConvertFormat, FinishedItem, IslandState, PermissionView, Settings, SettingsInfo,
   StartupApp, WatchCondition, WatchTarget, DocFormat, DictationState,
 } from '../shared/types';
 import { AGENT_NAMES } from '../shared/types';
@@ -668,10 +668,6 @@ function targetDisplay() {
   return screen.getPrimaryDisplay();
 }
 
-/** While the island is being dragged: where it is (as settings.display.position) and which way it opened when the drag began. */
-let dragSpot: { x: number; y: number; top: boolean } | null = null;
-let dragTimer: NodeJS.Timeout | null = null;
-
 /**
  * Where the pill is on the screen: its middle (x) and its top (y), which way the island opens from there, and
  * whether it is away from the top and bottom of the screen. It always stays where the whole panel fits.
@@ -679,7 +675,7 @@ let dragTimer: NodeJS.Timeout | null = null;
 function islandSpot() {
   const d = targetDisplay();
   const lowest = d.workArea.y + d.workArea.height - PILL;
-  const pos = dragSpot ?? settings.display.position;
+  const pos = settings.display.position;
   if (!pos) {
     const top = settings.display.edge === 'top';
     return { x: d.bounds.x + d.bounds.width / 2, y: top ? d.bounds.y : lowest, top, floating: false };
@@ -689,8 +685,8 @@ function islandSpot() {
   let y = Math.min(Math.max(d.bounds.y + pos.y, d.bounds.y), lowest);
   if (y - d.bounds.y <= SNAP) y = d.bounds.y;
   else if (lowest - y <= SNAP) y = lowest;
-  // In the upper half of the screen the panel opens downwards, in the lower half upwards. Not while dragging: the panel would jump.
-  const top = dragSpot ? dragSpot.top : y + PILL / 2 < d.bounds.y + d.bounds.height / 2;
+  // In the upper half of the screen the panel opens downwards, in the lower half upwards.
+  const top = y + PILL / 2 < d.bounds.y + d.bounds.height / 2;
   return { x, y, top, floating: y !== d.bounds.y && y !== lowest };
 }
 
@@ -715,111 +711,174 @@ function saveDisplay(patch: Partial<Settings['display']>) {
   push({ settings });
 }
 
-/** The island follows the pointer until the page says the button is up. */
-function startDrag() {
-  if (!island || island.isDestroyed() || dragTimer || flyTimer || settings.display.locked || smokeDir) return;
-  const d = targetDisplay().bounds;
-  const from = islandSpot();
-  const start = screen.getCursorScreenPoint();
-  dragTrail = [];
-  dragTimer = setInterval(() => {
-    const p = screen.getCursorScreenPoint();
-    const t = Date.now();
-    dragTrail.push({ x: p.x, y: p.y, t });
-    while (dragTrail.length > 2 && t - dragTrail[0].t > 600) dragTrail.shift();
-    dragSpot = { x: from.x - d.x + p.x - start.x, y: from.y - d.y + p.y - start.y, top: from.top };
-    placeIsland();
-  }, 16);
+// ---------------------------------------------------------------------------
+// Pulling and throwing the island
+//
+// The island window never moves during a throw (a moving window loses the page's pointer events and is janky).
+// It keeps the pointer (captured in the page) and streams it here; a full-screen, transparent, click-through
+// overlay on the island's display draws the line and runs the throw (shared/fling.ts, ported from the approved
+// prototype site/public/line-flick.html). Once it has settled on the top or bottom edge, the island is put there,
+// shows its line again at the same spot, and the overlay is cleared and hidden. A short, slow pull that does not
+// tear it off snaps back where it was; torn off and let go slowly, it creeps to the nearest of the two edges, so
+// a slow drag still moves it along an edge or from one edge to the other.
+
+let flingWin: BrowserWindow | null = null;
+let flingReady = false;
+/** A pull or a throw is going on: the overlay draws the island and the island window keeps the pointer. */
+let throwing = false;
+/** The start of a throw, waiting for the overlay's page to load (only the very first time). */
+let flingQueued: FlingMessage | null = null;
+/** Where the island window was on the overlay when the throw began (the page's pixels are relative to it). */
+let flingOrigin = { x: 0, y: 0 };
+/** Counts throws, so a late timer from one throw never acts on the next. */
+let flingTurn = 0;
+
+function sendFling(msg: FlingMessage) {
+  if (flingWin && !flingWin.isDestroyed() && flingReady) flingWin.webContents.send('fling', msg);
 }
 
-/** The pointer's last few spots while dragging, to tell how fast it was moving when it let go. */
-let dragTrail: { x: number; y: number; t: number }[] = [];
-const THROW_WINDOW_MS = 110;
-/** Held still this long before letting go: put down, not thrown. */
-const STILL_MS = 450;
-/** Let go faster than this (px/s) and the island is thrown. */
-const THROW_SPEED = 550;
-let flyTimer: NodeJS.Timeout | null = null;
-
-/** How fast the pointer was moving at the end of the drag, in px/s. */
-function throwSpeed(): { vx: number; vy: number } {
-  const now = Date.now();
-  const p = screen.getCursorScreenPoint();
-  dragTrail.push({ x: p.x, y: p.y, t: now });
-  // The release reaches us a moment late, so the trail ends with the pointer standing still. Measure over the last
-  // stretch where it was still moving; held still on purpose for a while before letting go is not a throw.
-  let last = dragTrail.length - 1;
-  while (last > 0 && dragTrail[last].x === dragTrail[last - 1].x && dragTrail[last].y === dragTrail[last - 1].y) last--;
-  if (last < 1 || now - dragTrail[last].t > STILL_MS) return { vx: 0, vy: 0 };
-  const b = dragTrail[last];
-  let first = last;
-  while (first > 0 && b.t - dragTrail[first - 1].t <= THROW_WINDOW_MS) first--;
-  const a = dragTrail[first];
-  const dt = Math.max(16, b.t - a.t) / 1000;
-  return { vx: (b.x - a.x) / dt, vy: (b.y - a.y) / dt };
+/** Kept hidden and reused, so a throw shows at once. Like the winter overlay: never focusable, never takes a click. */
+function createFling() {
+  if (flingWin && !flingWin.isDestroyed()) return flingWin;
+  const win = new BrowserWindow({
+    ...targetDisplay().bounds,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    focusable: false,
+    hasShadow: false,
+    thickFrame: false,
+    webPreferences: {
+      preload: preloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+      backgroundThrottling: false,
+    },
+  });
+  flingWin = win;
+  flingReady = false;
+  win.setIgnoreMouseEvents(true);
+  win.setAlwaysOnTop(true, 'pop-up-menu');
+  lockDown(win.webContents);
+  pageUrl('fling', win);
+  win.on('closed', () => {
+    if (flingWin !== win) return;
+    flingWin = null;
+    flingReady = false;
+  });
+  win.webContents.on('render-process-gone', () => {
+    flingReady = false;
+    if (!win.isDestroyed()) win.webContents.reload();
+  });
+  return win;
 }
 
-/**
- * Thrown: the island flies on (as Blink's face) and sticks to the top or bottom of the screen, whichever
- * way it was thrown. A throw mostly sideways goes to the nearer of the two.
- */
-function flyIsland(vx: number, vy: number) {
-  if (!dragSpot) return;
+/** The overlay's room: the whole display, with the island's bottom edge above the taskbar (as islandSpot puts it). */
+function flingBounds(d: Electron.Display) {
+  const W = d.bounds.width, H = d.bounds.height;
+  const half = Math.min(SIZES.full.width, W) / 2;
+  return { W, H, minX: 0, maxX: W, minY: 0, maxY: d.workArea.y + d.workArea.height - d.bounds.y, alongMin: half, alongMax: W - half };
+}
+
+function startFling(m: Extract<FlingInput, { type: 'start' }>) {
+  if (!island || island.isDestroyed() || settings.display.locked || smokeDir || testMode || throwing) return;
+  const win = createFling();
   const d = targetDisplay();
-  const lowest = d.workArea.y + d.workArea.height - PILL - d.bounds.y;
-  const speed = Math.hypot(vx, vy);
-  const from = { x: dragSpot.x, y: dragSpot.y };
-  const toTop = Math.abs(vy) > speed * 0.35 ? vy < 0 : from.y + PILL / 2 < d.bounds.height / 2;
-  const to = { x: from.x + vx * 0.2, y: toTop ? 0 : lowest };
-  const ms = Math.min(620, Math.max(260, (Math.abs(to.y - from.y) / Math.max(400, Math.abs(vy))) * 1000 * 1.6));
-  const began = Date.now();
-  push({ flying: true });
-  flyTimer = setInterval(() => {
-    const k = Math.min(1, (Date.now() - began) / ms);
-    // Fast at first, like the throw, then easing onto the edge.
-    const e = 1 - (1 - k) ** 3;
-    dragSpot = { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e, top: toTop };
-    placeIsland();
-    if (k < 1) return;
-    if (flyTimer) clearInterval(flyTimer);
-    flyTimer = null;
-    landIsland();
-  }, 16);
+  const wb = win.getBounds();
+  if (wb.x !== d.bounds.x || wb.y !== d.bounds.y || wb.width !== d.bounds.width || wb.height !== d.bounds.height) win.setBounds(d.bounds);
+  const ib = island.getBounds();
+  flingOrigin = { x: ib.x - d.bounds.x, y: ib.y - d.bounds.y };
+  const o = flingOrigin;
+  const msg: FlingMessage = {
+    type: 'start',
+    bounds: flingBounds(d),
+    edge: state.place.floating ? null : state.place.edge,
+    rect: { x: m.rect.x + o.x, y: m.rect.y + o.y, width: m.rect.width, height: m.rect.height },
+    line: m.line,
+    down: { x: m.down.x + o.x, y: m.down.y + o.y },
+    x: m.x + o.x,
+    y: m.y + o.y,
+    origin: o,
+  };
+  throwing = true;
+  flingTurn++;
+  if (flingReady) sendFling(msg);
+  else flingQueued = msg;
+  win.showInactive();
+  win.setIgnoreMouseEvents(true);
+  // Both are always on top; the one raised last is above, and that must be the island (above the winter overlay too).
+  win.moveTop();
+  island.moveTop();
 }
 
-/** Saves where the island ended up, as it was clamped and snapped, so it does not move again later. */
-function landIsland() {
-  const d = targetDisplay().bounds;
-  const spot = islandSpot();
-  dragSpot = null;
-  saveDisplay({ position: { x: Math.round(spot.x - d.x), y: Math.round(spot.y - d.y) } });
-  if (state.flying) push({ flying: false });
-  placeIsland();
+/** A move that could not go straight from the island page to the overlay (no direct line yet). */
+function moveFling(x: number, y: number) {
+  if (!throwing) return;
+  if (flingQueued?.type === 'start') flingQueued = { ...flingQueued, x: x + flingOrigin.x, y: y + flingOrigin.y };
+  else sendFling({ type: 'move', x, y });
 }
 
-function endDrag(fling?: { vx: number; vy: number }) {
-  if (!dragTimer) return;
-  clearInterval(dragTimer);
-  dragTimer = null;
-  // The page measures the speed from its own pointer events, at the moment of letting go; the cursor trail here is
-  // only a fallback (the release can reach the main process late).
-  // Both measures can come out low: the page stops getting moves once the window follows the pointer, and here the
-  // release can arrive late. The faster of the two is the throw.
-  const here = throwSpeed();
-  const { vx, vy } = fling && Math.hypot(fling.vx, fling.vy) > Math.hypot(here.vx, here.vy) ? fling : here;
-  if (!app.isPackaged) log(`drag end: ${Math.round(Math.hypot(vx, vy))} px/s from ${dragTrail.length} points`);
-  if (dragSpot && Math.hypot(vx, vy) > THROW_SPEED) {
-    flyIsland(vx, vy);
+/** Let go. `direct`: the overlay already has it from the island page; main only keeps watch. */
+function releaseFling(x: number, y: number, vx: number, vy: number, direct: boolean) {
+  if (!throwing) return;
+  if (!app.isPackaged) log(`throw: ${Math.round(Math.hypot(vx, vy))} px/s`);
+  const turn = flingTurn;
+  if (flingQueued) {
+    // The overlay's page never loaded in time: the island stays where it was.
+    flingQueued = null;
+    throwing = false;
+    push({ flying: false });
+    flingWin?.hide();
     return;
   }
-  if (dragSpot) {
-    // Saved as it was clamped and snapped, so the island does not move again later.
-    const d = targetDisplay().bounds;
+  if (!direct) sendFling({ type: 'up', x, y, vx, vy });
+  // Safety net: should the overlay never report back, the island comes back where it was.
+  setTimeout(() => {
+    if (turn !== flingTurn || !throwing) return;
+    log('throw: the overlay never landed');
     const spot = islandSpot();
-    dragSpot = null;
-    saveDisplay({ position: { x: Math.round(spot.x - d.x), y: Math.round(spot.y - d.y) } });
-  }
+    landFling(spot.top ? 'top' : 'bottom', spot.x - targetDisplay().bounds.x, false);
+  }, 15_000);
+}
+
+/** Hands the island page and the overlay each one end of a direct line, for the moves and the release. */
+function connectFling() {
+  if (!island || island.isDestroyed() || !islandReady || !flingWin || flingWin.isDestroyed() || !flingReady) return;
+  const { port1, port2 } = new MessageChannelMain();
+  island.webContents.postMessage('fling:port', null, [port1]);
+  flingWin.webContents.postMessage('fling:port', null, [port2]);
+}
+
+/** The overlay settled on an edge: the island goes there and takes over, then the overlay is cleared and hidden. */
+function landFling(edge: 'top' | 'bottom', x: number, line: boolean) {
+  if (!throwing) return;
+  throwing = false;
+  if (!app.isPackaged) log(`throw landed: ${edge} at ${Math.round(x)}${line ? '' : ' (as the pill)'}`);
+  const d = targetDisplay();
+  const lowest = d.workArea.y + d.workArea.height - PILL - d.bounds.y;
+  saveDisplay({ position: { x: Math.round(x), y: edge === 'top' ? 0 : lowest }, edge });
   placeIsland();
+  push({ flying: false, landedLine: line });
+  if (island && !island.isDestroyed()) island.moveTop();
+  const turn = flingTurn;
+  // The overlay keeps drawing the same line under the island until the island has painted its own.
+  setTimeout(() => {
+    if (turn !== flingTurn || throwing) return;
+    sendFling({ type: 'clear' });
+    setTimeout(() => {
+      if (turn !== flingTurn || throwing || !flingWin || flingWin.isDestroyed()) return;
+      flingWin.hide();
+    }, 80);
+  }, 120);
 }
 
 /** Grows the window at once; shrinks it after the collapse animation has played. */
@@ -841,7 +900,7 @@ function setIslandSize(size: IslandSize) {
   }, 480);
 }
 
-function pageUrl(page: 'island' | 'settings' | 'festive', win: BrowserWindow) {
+function pageUrl(page: 'island' | 'settings' | 'festive' | 'fling', win: BrowserWindow) {
   const dev = process.env.ELECTRON_RENDERER_URL;
   if (dev && !app.isPackaged) return win.loadURL(`${dev}/${page}.html`);
   return win.loadFile(path.join(__dirname, '../renderer', `${page}.html`));
@@ -927,7 +986,7 @@ let holdOpenUntil = 0;
  * the panel.
  */
 function checkPointerLeft() {
-  if (!island || island.isDestroyed() || smokeDir || dragTimer || (!hoverOn && !panelOpen) || island.isFocused()) {
+  if (!island || island.isDestroyed() || smokeDir || throwing || (!hoverOn && !panelOpen) || island.isFocused()) {
     outsideSince = 0;
     return;
   }
@@ -1768,6 +1827,7 @@ const isIsland = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(island && !is
 const isSettings = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents);
 const isOurs = (e: IpcMainEvent | IpcMainInvokeEvent) => isIsland(e) || isSettings(e);
 const isFestive = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(festiveWin && !festiveWin.isDestroyed() && e.sender === festiveWin.webContents);
+const isFling = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(flingWin && !flingWin.isDestroyed() && e.sender === flingWin.webContents);
 
 function on(channel: string, guard: (e: IpcMainEvent) => boolean, fn: (e: IpcMainEvent, ...args: unknown[]) => void) {
   ipcMain.on(channel, (e, ...args) => {
@@ -1810,18 +1870,43 @@ function registerIpc() {
     islandReady = true;
     island?.webContents.send('state', { ...state, ready: true });
     island?.showInactive();
+    // The throw overlay waits hidden, so the first throw shows at once.
+    if (!testMode) createFling();
+    connectFling();
   });
   on('island:hover', isIsland, (_e, v) => {
     hoverOn = v === true;
     if (island && !island.isDestroyed() && !smokeDir) island.setIgnoreMouseEvents(!hoverOn, { forward: true });
   });
-  on('island:drag', isIsland, (_e, v, fling) => {
-    if (v === true) return startDrag();
-    const f = fling as { vx?: unknown; vy?: unknown } | null;
-    endDrag(f && typeof f.vx === 'number' && typeof f.vy === 'number' ? { vx: f.vx, vy: f.vy } : undefined);
+  on('island:fling', isIsland, (_e, v, direct) => {
+    const m = v as { type?: unknown; x?: unknown; y?: unknown; vx?: unknown; vy?: unknown; line?: unknown; rect?: Record<string, unknown>; down?: Record<string, unknown> } | null;
+    const num = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+    if (!m || !num(m.x) || !num(m.y)) return;
+    if (m.type === 'start') {
+      const r = m.rect, dn = m.down;
+      if (!r || !dn || !num(r.x) || !num(r.y) || !num(r.width) || !num(r.height) || !num(dn.x) || !num(dn.y)) return;
+      const rect = { x: r.x, y: r.y, width: Math.min(1000, Math.max(1, r.width)), height: Math.min(200, Math.max(1, r.height)) };
+      startFling({ type: 'start', rect, line: m.line === true, down: { x: dn.x, y: dn.y }, x: m.x, y: m.y });
+    } else if (m.type === 'move') moveFling(m.x, m.y);
+    else if (m.type === 'up') releaseFling(m.x, m.y, num(m.vx) ? m.vx : 0, num(m.vy) ? m.vy : 0, direct === true);
+  });
+  on('fling:report', isFling, (_e, v) => {
+    const m = v as { type?: unknown; edge?: unknown; x?: unknown; line?: unknown } | null;
+    if (!m) return;
+    if (m.type === 'ready') {
+      flingReady = true;
+      connectFling();
+      if (flingQueued) {
+        sendFling(flingQueued);
+        flingQueued = null;
+      }
+    } else if (m.type === 'shown') {
+      if (throwing) push({ flying: true });
+    } else if (m.type === 'landed' && (m.edge === 'top' || m.edge === 'bottom') && typeof m.x === 'number' && Number.isFinite(m.x)) {
+      landFling(m.edge, m.x, m.line === true);
+    }
   });
   on('island:lock', isIsland, (_e, v) => {
-    endDrag();
     saveDisplay({ locked: v === true });
   });
   on('island:panel', isIsland, (_e, v) => setPanelOpen(v === true));

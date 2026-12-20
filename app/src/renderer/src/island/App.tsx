@@ -23,9 +23,11 @@ const OPEN_DELAY = 220;
 const PEEK_DELAY = 500;
 /** Resting this long on the line (when it is free to move) lets it be grabbed and thrown. */
 const GRAB_DELAY = 200;
+/** Back from a throw as the line, it stays the line this long before growing into the pill (when no window is under it). */
+const HOLD_LINE_MS = 450;
 /** The work map is drawn at its full size, so its panel is wider. */
 const MAP_WIDTH = 820;
-/** The pointer goes this far with the button down before the island follows it. */
+/** The pointer goes this far with the button down before the pull begins (the fling overlay takes over from there). */
 const DRAG_START = 4;
 const CLOSE_DELAY = 420;
 
@@ -137,6 +139,37 @@ export function App() {
     else if (state.banner) mode = state.banner.answer ? 'answer' : 'banner';
   }
 
+  // Pulled or thrown: the fling overlay draws the island, so its own content is hidden (but stays, so the element that
+  // holds the pointer keeps getting its moves). Back from a throw, it stays hidden two more frames while it takes the
+  // shape it landed as without animating, then shows exactly where the overlay's line is.
+  const flying = Boolean(state?.flying);
+  const landedLine = Boolean(state?.landedLine);
+  const [thrown, setThrown] = useState(false);
+  const [holdLine, setHoldLine] = useState(false);
+  useEffect(() => {
+    if (flying) {
+      setThrown(true);
+      return;
+    }
+    if (!thrown) return;
+    setHoldLine(landedLine);
+    let r2 = 0;
+    const r1 = requestAnimationFrame(() => { r2 = requestAnimationFrame(() => setThrown(false)); });
+    return () => { cancelAnimationFrame(r1); cancelAnimationFrame(r2); };
+  }, [flying]);
+  // The line it landed as stays while a window lies under it; otherwise it grows into the pill after a moment.
+  const tuckedNow = Boolean(state?.tucked);
+  useEffect(() => {
+    if (!holdLine) return;
+    if (mode !== 'idle') {
+      setHoldLine(false);
+      return;
+    }
+    if (tuckedNow) return;
+    const t = window.setTimeout(() => setHoldLine(false), HOLD_LINE_MS);
+    return () => window.clearTimeout(t);
+  }, [holdLine, mode, tuckedNow]);
+
   // Ask for a big window only while the panel, the card or the face sheet is shown.
   const needsFull = mode === 'panel' || mode === 'card' || mode === 'answer' || Boolean(smoke?.faces);
   useEffect(() => {
@@ -233,45 +266,67 @@ export function App() {
     if (state.settings.display.open === 'click' && mode === 'idle' && !panelOpen) setPanelOpen(true);
   };
 
-  // Moving the island: unlocked, it is held by the pill, the face or the empty part of the panel's top row.
+  // Pulling and throwing the island: unlocked, it is held by the line, the pill, the face or the empty part of the
+  // panel's top row. The island window stays put and keeps the pointer (captured from the press, so the moves keep
+  // coming when the pointer leaves the window); the fling overlay draws the pull and the throw.
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (state.settings.display.locked || e.button !== 0 || smoke) return;
+    if (state.settings.display.locked || e.button !== 0 || smoke || state.flying || press.current) return;
     const at = e.target as HTMLElement;
     const handle = e.currentTarget.classList.contains('blink') || mode === 'idle' || (at.closest('.toolbar') !== null && at.closest('button') === null);
     if (!handle) return;
-    press.current = { x: e.screenX, y: e.screenY, id: e.pointerId, dragging: false };
-    // The line is only 5 px tall: without holding the pointer from the start, a downward pull leaves it before the
-    // drag begins and the line never moves.
-    if (tucked) {
-      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* fine without */ }
-    }
+    press.current = { x: e.clientX, y: e.clientY, id: e.pointerId, dragging: false };
+    trail.current = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
+    // Held from the start: the line is only 5 px tall, and a pull leaves the window at once.
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* fine without */ }
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const p = press.current;
-    if (p) {
-      // Where the pointer has been lately, to tell how fast it was going when it lets go.
-      const t = e.timeStamp;
-      trail.current.push({ x: e.screenX, y: e.screenY, t });
-      while (trail.current.length > 2 && t - trail.current[0].t > 250) trail.current.shift();
+    if (!p || e.pointerId !== p.id) return;
+    // Where the pointer has been lately, to tell how fast it was going when it lets go.
+    const t = e.timeStamp;
+    trail.current.push({ x: e.clientX, y: e.clientY, t });
+    while (trail.current.length > 2 && t - trail.current[0].t > 90) trail.current.shift();
+    if (p.dragging) {
+      window.helo.fling({ type: 'move', x: e.clientX, y: e.clientY });
+      return;
     }
-    if (!p || p.dragging || Math.hypot(e.screenX - p.x, e.screenY - p.y) < DRAG_START) return;
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_START) return;
     p.dragging = true;
     setDragging(true);
     if (openTimer.current) window.clearTimeout(openTimer.current);
     openTimer.current = null;
-    e.currentTarget.setPointerCapture(p.id);
+    try { e.currentTarget.setPointerCapture(p.id); } catch { /* fine without */ }
     window.helo.hover(true);
-    window.helo.drag(true);
+    // What the overlay starts from: the line, the pill or the face, where it is drawn now.
+    const isl = document.querySelector('.island');
+    const face = document.querySelector('.blink');
+    let r = (compact && face ? face : isl)?.getBoundingClientRect();
+    if (r && mode !== 'idle') {
+      // Picked up by the open panel's top row: it closes, and the pill is what is thrown.
+      closePanel();
+      const w = song ? SONG_WIDTH : WIDTH.idle, h = FIXED_HEIGHT.idle ?? 34;
+      r = new DOMRect(r.left + r.width / 2 - w / 2, bottom ? r.bottom - h : r.top, w, h);
+    }
+    if (!r) return;
+    window.helo.fling({
+      type: 'start',
+      rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+      line: tucked,
+      down: { x: p.x, y: p.y },
+      x: e.clientX,
+      y: e.clientY,
+    });
   };
-  const onPointerEnd = (e?: PointerEvent<HTMLDivElement>) => {
+  const onPointerEnd = (e: PointerEvent<HTMLDivElement>) => {
     const p = press.current;
+    if (!p || e.pointerId !== p.id) return;
     press.current = null;
-    const fling = flingSpeed(trail.current, e?.timeStamp ?? performance.now());
+    const fling = flingSpeed(trail.current, e.timeStamp);
     trail.current = [];
-    if (!p?.dragging) return;
+    if (!p.dragging) return;
     draggedAt.current = Date.now();
     setDragging(false);
-    window.helo.drag(false, fling);
+    window.helo.fling({ type: 'up', x: e.clientX, y: e.clientY, vx: fling.vx, vy: fling.vy });
   };
   const dragHandlers = { onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd, onLostPointerCapture: onPointerEnd };
 
@@ -325,8 +380,8 @@ export function App() {
   };
 
   const decide = (id: string, b: Behavior) => window.helo.decide(id, b);
-  // A thin line while idle, when the window in front lies under the island.
-  const tucked = state.tucked && mode === 'idle' && !smoke?.hover && !state.flying;
+  // A thin line while idle, when the window in front lies under the island (or just back from a throw as the line).
+  const tucked = (state.tucked || holdLine) && mode === 'idle' && !smoke?.hover;
   // While music plays the closed island is wider, to fit the song's title.
   const song = mode === 'idle' ? idleSong(state, now) : '';
   const width = tucked ? TUCKED.width : mode === 'panel' && activeTab === 'map' ? MAP_WIDTH : song ? SONG_WIDTH : WIDTH[mode];
@@ -336,8 +391,7 @@ export function App() {
   // The pointer is close to the face (about 150 px): it looks happy to see you.
   const near = Math.abs(look.x) < 0.38 && Math.abs(look.y) < 0.5;
   // Just the face while idle, when a browser is in front or the user chose it.
-  // Thrown, it flies as Blink's face alone.
-  const compact = (state.faceOnly && mode === 'idle' && !tucked) || Boolean(state.flying && state.settings.features.mascot);
+  const compact = state.faceOnly && mode === 'idle' && !tucked;
   // Joined, the face is the island's left end. Alone in the middle (face only) there is nothing to join.
   const joined = state.settings.display.joined && state.settings.features.mascot && !compact && !tucked;
   const brokenNote = state.agents.claude.note.startsWith('Port ');
@@ -355,7 +409,7 @@ export function App() {
   });
 
   return (
-    <div className={`stage ${bottom ? 'edge-bottom' : 'edge-top'} ${smoke?.backdrop ? 'backdrop' : ''} ${state.place.floating ? 'floating' : ''} ${dragging ? 'dragging' : ''} ${compact ? 'face-only' : ''} ${tucked ? 'tucked' : ''} ${tucked && state.agents.mood === 'working' ? 'busy' : ''} ${joined ? 'joined' : ''} ${snowCap ? 'snow-cap' : ''} ${state.flying ? 'flying' : ''}`}>
+    <div className={`stage ${bottom ? 'edge-bottom' : 'edge-top'} ${smoke?.backdrop ? 'backdrop' : ''} ${state.place.floating ? 'floating' : ''} ${dragging ? 'dragging' : ''} ${compact ? 'face-only' : ''} ${tucked ? 'tucked' : ''} ${tucked && state.agents.mood === 'working' ? 'busy' : ''} ${joined ? 'joined' : ''} ${snowCap ? 'snow-cap' : ''} ${thrown ? 'thrown' : ''} ${tucked && holdLine ? 'landed' : ''}`}>
       {smoke?.faces ? <FaceSheet /> : (
         <>
           {state.settings.features.mascot && (
@@ -407,15 +461,13 @@ export function App() {
 }
 
 /**
- * How fast the pointer was moving when it let go (px/s), from its last 100 ms of moves. Held still for a moment
- * before letting go: 0, so the island is put down, not thrown.
+ * How fast the pointer was moving when it let go (px/s), as the prototype measures it: over its moves in the last
+ * 110 ms (at least 16 ms apart). Held still before letting go, it is not thrown.
  */
 function flingSpeed(trail: { x: number; y: number; t: number }[], at: number): { vx: number; vy: number } {
-  const b = trail[trail.length - 1];
-  if (!b || at - b.t > 120) return { vx: 0, vy: 0 };
-  let a = b;
-  for (let i = trail.length - 2; i >= 0 && b.t - trail[i].t <= 100; i--) a = trail[i];
-  const dt = Math.max(16, b.t - a.t) / 1000;
+  const h = trail.filter((p) => at - p.t < 110);
+  if (h.length < 2) return { vx: 0, vy: 0 };
+  const a = h[0], b = h[h.length - 1], dt = Math.max(16, b.t - a.t) / 1000;
   return { vx: (b.x - a.x) / dt, vy: (b.y - a.y) / dt };
 }
 

@@ -569,15 +569,38 @@ input[type="range"]:disabled::-webkit-slider-runnable-track { background: linear
 /* Face only: the idle pill is hidden and the face sits alone in the middle. */
 .stage.face-only .island { opacity: 0; pointer-events: none; }
 
-/* Tucked: a window lies under the island, so it is a thin line at the edge until something happens. */
-.stage.tucked .island { --r: 4px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22); }
-.stage.tucked .island::before, .stage.tucked .island::after { display: none; }
+/* Tucked: a window lies under the island, so it is a thin line at the edge until something happens.
+   Drawn like the line in the throw overlay (fling/main.ts, from the site's line flick demo), so the two can swap
+   without a visible change: a capsule in a pink gradient lit from the top left with a pink glow, and over it a
+   black layer with a faint rim that fades out half a second after the line settles. */
+.stage.tucked .island {
+  --r: 2.5px;
+  border-radius: 2.5px;
+  background: radial-gradient(circle at calc(50% - 1.05px) calc(50% - 1.35px), #ffd3e1 0, #ff8fb4 15.3px, #d95d8a 43.7px);
+  box-shadow: 0 0 16px rgba(255, 143, 180, 0.35);
+}
+.stage.tucked .island::before { display: none; }
+.stage.tucked .island::after {
+  display: block;
+  inset: 0;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: auto;
+  border-radius: inherit;
+  background: #000;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
 .stage.tucked .island-content { opacity: 0; pointer-events: none; }
 .stage.tucked .blink { opacity: 0; pointer-events: none; }
 .stage.tucked.busy .island { background: var(--mint); box-shadow: none; }
-/* The line starts black like Blink and turns pink half a second after it settles (the throw demo on the site does the same). */
-.stage.tucked:not(.busy) .island { animation: line-pink 0.35s ease 0.5s forwards; }
-@keyframes line-pink { to { background: #ff8fb4; box-shadow: 0 0 10px rgba(255, 143, 180, 0.35); } }
+.stage.tucked.busy .island::after { display: none; }
+.stage.tucked:not(.busy) .island::after { animation: line-ink 0.35s linear 0.5s forwards; }
+@keyframes line-ink { to { opacity: 0; } }
+/* Just back from a throw: the overlay's line was already pink, so the island's is too. */
+.stage.tucked.landed .island::after { animation: none; opacity: 0; }
 
 /* ---- Joined: the face is the left end of the island, in one piece ----------- */
 .stage.joined .blink { border-radius: 0 0 0 var(--r); z-index: 1; }
@@ -669,16 +692,7 @@ input[type="range"]:disabled::-webkit-slider-runnable-track { background: linear
   pointer-events: none;
 }
 
-/* Thrown: Blink flies as a round black ball with a faint rim and a pink glow, like the line flick demo on the site,
-   then lands back as the island or the line. */
-.stage.flying .blink {
-  width: 44px;
-  height: 44px;
-  right: calc(50% - 22px) !important;
-  top: 0;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 0 18px rgba(255, 143, 180, 0.4);
-  transition: none;
-}
-.stage.flying .blink::before, .stage.flying .blink::after { display: none; }
-.stage.edge-bottom.flying .blink { top: auto; bottom: 0; border-radius: 50%; }
+/* Pulled or thrown: the fling overlay draws the island, so its own is hidden (and does not animate into the shape it
+   lands as). It still holds the pointer while it is pulled. */
+.stage.thrown { opacity: 0; }
+.stage.thrown *, .stage.thrown *::before, .stage.thrown *::after { transition: none !important; animation: none !important; }
