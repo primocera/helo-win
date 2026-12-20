@@ -511,16 +511,23 @@
     ctx.closePath(); ctx.fill();
     ctx.shadowBlur = 0;
 
-    // Blink's face: it shows as the line puffs into a ball, and fades away as it flattens back.
+    // As the line puffs into a ball it turns into Blink: black like the mascot, a faint rim so it shows on the black page,
+    // and its face. Flattening back into the line, it turns pink again.
     let r0 = Infinity, r1 = -Infinity;
     for (let i = 0; i < N; i++) { r0 = Math.min(r0, body.ry[i]); r1 = Math.max(r1, body.ry[i]); }
     const round = Math.max(0, Math.min(1, ((r1 - r0) - LINE_H * 1.6) / (BALL_R * 2 - LINE_H * 1.6)));
+    if (round > 0.02) {
+      ctx.globalAlpha = Math.min(1, round * 1.4);
+      ctx.fillStyle = '#000'; ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
     if (round > 0.02) {
       const s = (Math.min(x1 - x0, y1 - y0) / 46) * 1.05;
       ctx.save();
       ctx.globalAlpha = round * round;
       ctx.translate(cx, cy); ctx.scale(s, s); ctx.translate(-20, -15.5);
-      ctx.fillStyle = '#2a0f1b';
+      ctx.fillStyle = '#fff';
       const face = blinking(now()) ? FACE_BLINK : FACE_CALM;
       for (const p of face) ctx.fill(p);
       ctx.restore();
