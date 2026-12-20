@@ -83,7 +83,6 @@
   // ---- sizes -------------------------------------------------------------------------------
   const N = 40;              // points around the outline
   const LINE_W = 96, LINE_H = 8; // the tucked line (Helo's is 76 x 5 on a PC screen)
-  const BALL_R = 23;         // the size it puffs up to once it is torn off the edge
   const EDGE_GAP = 3;        // the line sits this far from the screen edge
   const TEAR = 64;           // pull this far from the edge and it pops off
   const SPLAT_SPEED = 320;   // px/s into a wall: slower bounces, faster splats
@@ -118,7 +117,6 @@
   }
   const SHAPE = {
     line: capsule(LINE_W, LINE_H),
-    ball: capsule(BALL_R * 2, BALL_R * 2),
     puddle: capsule(LINE_W * 1.75, LINE_H * 2.3),
   };
 
@@ -278,14 +276,14 @@
   canvas.addEventListener('pointercancel', release);
 
   function launch(vx, vy) {
-    if (body.target !== SHAPE.ball) { body.target = SHAPE.ball; body.restRate = 11; }
+    body.target = SHAPE.line; body.restRate = 11; // it stays a line in the air, never a bubble
     body.mode = 'fly'; body.anchored = false; body.slowT = 0; body.homing = false; body.thick = LINE_H;
     for (let i = 0; i < N; i++) { body.vx[i] = vx + body.vx[i] * 0.25; body.vy[i] = vy + body.vy[i] * 0.25; }
   }
 
   // ---- one physics step ----------------------------------------------------------------------------
   function step(h) {
-    // The rest shape drifts toward what it should be: line, ball or puddle.
+    // The rest shape drifts toward what it should be: line or puddle.
     const k = 1 - Math.exp(-body.restRate * h);
     for (let i = 0; i < N; i++) {
       body.rx[i] += (body.target.xs[i] - body.rx[i]) * k;
@@ -327,7 +325,7 @@
       const f = dockFrame();
       const dist = Math.hypot(finger.x - f.x, finger.y - f.y);
       if (dist > TEAR) {
-        body.anchored = false; body.target = SHAPE.ball; body.restRate = 12; body.thick = LINE_H;
+        body.anchored = false; body.target = SHAPE.line; body.restRate = 12; body.thick = LINE_H;
         try { navigator.vibrate && navigator.vibrate(8); } catch (e) { /* not allowed here */ }
       } else {
         anchorPull = 1;
