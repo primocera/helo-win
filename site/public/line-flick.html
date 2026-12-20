@@ -56,6 +56,21 @@
   }
   .bar button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   .bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* The agent's reply: the line itself grows into this chat window, then shrinks back into the line. */
+  .reply {
+    position: fixed; left: 0; top: 0; z-index: 2; box-sizing: border-box; overflow: hidden;
+    background: #000; border-radius: 22px; color: #fff; cursor: pointer;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 18px 50px rgba(0, 0, 0, 0.6);
+  }
+  .reply[hidden] { display: none; }
+  .reply-in { width: 100%; padding: 14px 16px 16px; box-sizing: border-box; opacity: 0; transition: opacity 0.2s ease; }
+  .reply.open .reply-in { opacity: 1; }
+  .reply-head { display: flex; align-items: center; gap: 9px; margin-bottom: 9px; }
+  .reply-head svg { flex: none; width: 34px; height: 26px; }
+  .reply-who { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
+  .reply-where { font-size: 12px; color: #8e8a9b; }
+  .reply-done { margin-left: auto; font-size: 11px; font-weight: 600; color: #30d158; }
+  .reply-text { font-size: 15px; line-height: 1.45; color: #e9e6ef; white-space: pre-wrap; }
   #insets {
     position: fixed; top: 0; left: 0; visibility: hidden; pointer-events: none;
     padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
@@ -71,6 +86,17 @@
 <div class="bar">
   <button id="slow" type="button" aria-pressed="false">Slow motion</button>
   <button id="home" type="button">Back to the top</button>
+  <button id="answer" type="button">Agent answers</button>
+</div>
+<div class="reply" id="reply" hidden role="status" aria-live="polite">
+  <div class="reply-in">
+    <div class="reply-head">
+      <svg viewBox="0 0 40 30" aria-hidden="true"><g fill="#fff" id="replyFace"></g></svg>
+      <div><div class="reply-who" id="replyWho"></div><div class="reply-where" id="replyWhere"></div></div>
+      <span class="reply-done">Done</span>
+    </div>
+    <div class="reply-text" id="replyText"></div>
+  </div>
 </div>
 <div id="insets"></div>
 
@@ -132,6 +158,7 @@
     dock: { edge: 'top', pos: 0, slide: 0 },
     anchored: false, splatT: 0, slowT: 0, homing: false,
     angle: 0,                // fitted rotation while flying
+    ink: 1, dockT: 0,        // 1 = black like Blink; back on an edge it stays black half a second, then turns pink
   };
 
   function clampAlong(edge, pos) {
@@ -235,7 +262,7 @@
   }
 
   canvas.addEventListener('pointerdown', (e) => {
-    if (finger.id !== null || !hit(e.clientX, e.clientY)) return;
+    if (body.hidden || finger.id !== null || !hit(e.clientX, e.clientY)) return;
     finger.id = e.pointerId; finger.x = e.clientX; finger.y = e.clientY;
     finger.hist = [{ x: e.clientX, y: e.clientY, t: performance.now() }];
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* fine without */ }
@@ -301,6 +328,9 @@
         body.mode = 'dock'; body.target = SHAPE.line; body.restRate = 6.5;
       }
     }
+    // Black like Blink while loose; once it is back on an edge it stays black for half a second, then turns pink.
+    if (body.mode === 'fly' || (body.mode === 'drag' && !body.anchored)) { body.ink = 1; body.dockT = 0; }
+    else if (body.mode === 'dock' || body.mode === 'splat') { body.dockT += h; if (body.dockT > 0.5) body.ink = Math.max(0, body.ink - h / 0.35); }
     if (body.mode === 'dock' || body.mode === 'splat') {
       body.thick += (body.target.h - body.thick) * (1 - Math.exp(-7 * h));
       const d = body.dock;
@@ -489,6 +519,8 @@
       ctx.restore();
     }
 
+    if (body.hidden) return; // it is the chat window right now
+
     // The clay: a smooth outline through the points, lit from the top left.
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, cx = 0, cy = 0;
     for (let i = 0; i < N; i++) {
@@ -511,13 +543,13 @@
     ctx.closePath(); ctx.fill();
     ctx.shadowBlur = 0;
 
-    // As the line puffs into a ball it turns into Blink: black like the mascot, a faint rim so it shows on the black page,
-    // and its face. Flattening back into the line, it turns pink again.
+    // Blink's look: black like the mascot with a faint rim so it shows on the black page. The line starts out like this
+    // and turns pink half a second after it is back on an edge (body.ink). The face shows only while it is a ball.
     let r0 = Infinity, r1 = -Infinity;
     for (let i = 0; i < N; i++) { r0 = Math.min(r0, body.ry[i]); r1 = Math.max(r1, body.ry[i]); }
     const round = Math.max(0, Math.min(1, ((r1 - r0) - LINE_H * 1.6) / (BALL_R * 2 - LINE_H * 1.6)));
-    if (round > 0.02) {
-      ctx.globalAlpha = Math.min(1, round * 1.4);
+    if (body.ink > 0.01) {
+      ctx.globalAlpha = body.ink;
       ctx.fillStyle = '#000'; ctx.fill();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)'; ctx.lineWidth = 1; ctx.stroke();
       ctx.globalAlpha = 1;
@@ -535,9 +567,10 @@
   }
 
   // Blink's calm face (site/lib/blink.ts), on a 40 x 30 box.
-  function facePath(cx, cy, rx, top, bottom) {
+  function facePath(cx, cy, rx, top, bottom) { return new Path2D(faceD(cx, cy, rx, top, bottom)); }
+  function faceD(cx, cy, rx, top, bottom) {
     const K = 0.5523, t = cy - top, b = cy + bottom;
-    return new Path2D(
+    return (
       `M${cx - rx} ${cy}C${cx - rx} ${cy - K * top} ${cx - K * rx} ${t} ${cx} ${t}` +
       `C${cx + K * rx} ${t} ${cx + rx} ${cy - K * top} ${cx + rx} ${cy}` +
       `C${cx + rx} ${cy + K * bottom} ${cx + K * rx} ${b} ${cx} ${b}` +
@@ -564,7 +597,94 @@
 
   const slowBtn = document.getElementById('slow');
   slowBtn.addEventListener('click', () => { slow = !slow; slowBtn.setAttribute('aria-pressed', String(slow)); });
-  document.getElementById('home').addEventListener('click', () => { drops.length = 0; ripples.length = 0; placeDocked('top'); });
+  document.getElementById('home').addEventListener('click', () => { if (replyOpen) return; drops.length = 0; ripples.length = 0; placeDocked('top'); });
+
+  // ---- the agent answers: the line grows into a chat window with the answer, then shrinks back ----------
+  const REPLIES = [
+    { who: 'Claude Code', where: 'helo-win', text: 'Fixed the login bug in auth.ts. The token was read before it was saved. All 42 tests pass.' },
+    { who: 'Codex', where: 'ski-game', text: 'The snow now piles up on roofs as the night goes on. Try it in the village at dusk.' },
+    { who: 'Claude Code', where: 'site', text: 'Pushed to main. Vercel is building it, it should be live in about a minute.' },
+  ];
+  const DONE_FACE = [faceD(14, 12.6, 3.3, 2.4, -2.4), faceD(26, 12.6, 3.3, 2.4, -2.4), faceD(20, 18.8, 3.4, 0, 3.4)];
+  const replyEl = document.getElementById('reply');
+  const replyText = document.getElementById('replyText');
+  document.getElementById('replyFace').innerHTML = DONE_FACE.map((d) => `<path d="${d}"/>`).join('');
+  let replyOpen = false, replyN = 0, replyTimer = 0, typeTimer = 0, anim = null;
+
+  function lineBox() {
+    const f = dockFrame(), vert = body.dock.edge === 'left' || body.dock.edge === 'right';
+    const w = vert ? LINE_H : LINE_W, h = vert ? LINE_W : LINE_H;
+    return { x: f.x - w / 2, y: f.y - h / 2, w, h, r: LINE_H / 2 };
+  }
+  function cardBox(h) {
+    const w = Math.min(340, W - 32), e = body.dock.edge, p = body.dock.pos;
+    const cx = (v) => Math.max(minX() + 16, Math.min(maxX() - 16 - w, v));
+    const cy = (v) => Math.max(minY() + 16, Math.min(maxY() - 16 - h, v));
+    if (e === 'top') return { x: cx(p - w / 2), y: minY() + EDGE_GAP, w, h, r: 22 };
+    if (e === 'bottom') return { x: cx(p - w / 2), y: maxY() - EDGE_GAP - h, w, h, r: 22 };
+    if (e === 'left') return { x: minX() + EDGE_GAP, y: cy(p - h / 2), w, h, r: 22 };
+    return { x: maxX() - EDGE_GAP - w, y: cy(p - h / 2), w, h, r: 22 };
+  }
+  const css = (b, bg) => ({ left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px', borderRadius: b.r + 'px', background: bg });
+
+  function openReply() {
+    if (replyOpen) return closeReply();
+    if (body.mode !== 'dock') return; // only from the tucked line
+    const r = REPLIES[replyN++ % REPLIES.length];
+    document.getElementById('replyWho').textContent = r.who;
+    document.getElementById('replyWhere').textContent = r.where;
+    // Measure how tall the finished window is, with the whole answer in it.
+    replyEl.hidden = false; replyEl.classList.remove('open');
+    const w = Math.min(340, W - 32);
+    Object.assign(replyEl.style, { width: w + 'px', height: 'auto', visibility: 'hidden' });
+    replyText.textContent = r.text;
+    const h = replyEl.offsetHeight;
+    replyText.textContent = '';
+    replyEl.style.visibility = '';
+    const from = lineBox(), to = cardBox(h);
+    replyOpen = true; body.hidden = true;
+    playDone();
+    try { navigator.vibrate && navigator.vibrate([10, 40, 10]); } catch (e) { /* not allowed here */ }
+    anim && anim.cancel();
+    anim = replyEl.animate([css(from, ACCENT), css(to, '#000')], { duration: 420, easing: 'cubic-bezier(.2, 1.3, .35, 1)', fill: 'forwards' });
+    Object.assign(replyEl.style, css(to, '#000'));
+    anim.onfinish = () => {
+      replyEl.classList.add('open');
+      let i = 0;
+      clearInterval(typeTimer);
+      typeTimer = setInterval(() => {
+        replyText.textContent = r.text.slice(0, ++i);
+        if (i >= r.text.length) { clearInterval(typeTimer); replyTimer = setTimeout(closeReply, 4500); }
+      }, 18);
+    };
+  }
+  function closeReply() {
+    if (!replyOpen) return;
+    clearInterval(typeTimer); clearTimeout(replyTimer);
+    replyEl.classList.remove('open');
+    const from = { x: replyEl.offsetLeft, y: replyEl.offsetTop, w: replyEl.offsetWidth, h: replyEl.offsetHeight, r: 22 };
+    anim && anim.cancel();
+    anim = replyEl.animate([css(from, '#000'), css(lineBox(), ACCENT)], { duration: 320, delay: 120, easing: 'cubic-bezier(.5, 0, .2, 1)', fill: 'forwards' });
+    anim.onfinish = () => { replyEl.hidden = true; replyOpen = false; body.hidden = false; nudgeBody(lineBox().x + LINE_W / 2, lineBox().y, 3); };
+  }
+  replyEl.addEventListener('click', closeReply);
+  document.getElementById('answer').addEventListener('click', openReply);
+
+  // The app's done sound: two sine notes (E5, then B5 0.13 s later).
+  function playDone() {
+    try {
+      const a = new AudioContext(), t0 = a.currentTime + 0.03;
+      for (const [freq, at] of [[659.25, 0], [987.77, 0.13]]) {
+        const o = a.createOscillator(), g = a.createGain();
+        o.type = 'sine'; o.frequency.value = freq;
+        g.gain.setValueAtTime(0.0001, t0 + at);
+        g.gain.exponentialRampToValueAtTime(0.18, t0 + at + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + 0.5);
+        o.connect(g).connect(a.destination); o.start(t0 + at); o.stop(t0 + at + 0.55);
+      }
+      setTimeout(() => a.close().catch(() => {}), 1200);
+    } catch (e) { /* no sound here */ }
+  }
 
   window.addEventListener('resize', resize);
   resize();
