@@ -158,6 +158,29 @@ export function App() {
     return () => ro.disconnect();
   }, [mode]);
 
+  // In the festive season the winter overlay lays snow on the pill: tell main where the pill is in this window
+  // (again after the size animation has settled).
+  const festiveOn = Boolean(state?.festive?.on);
+  const pillEdge = state?.place.edge;
+  useEffect(() => {
+    if (!festiveOn) return;
+    const el = document.querySelector('.island');
+    if (!el) return;
+    const report = () => {
+      const r = el.getBoundingClientRect();
+      window.helo.festivePill({ x: r.left, y: r.top, width: r.width, height: r.height });
+    };
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    // The window grows and shrinks around the pill (compact and full), which moves the pill inside it.
+    window.addEventListener('resize', report);
+    report();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', report);
+    };
+  }, [festiveOn, pillEdge, Boolean(state)]);
+
   // Always ticking, slowly: the face needs the time to know when to nap or stop celebrating.
   const now = useNow(Boolean(state), mode === 'panel' ? 250 : 1000);
 
@@ -287,6 +310,8 @@ export function App() {
   // Joined, the face is the island's left end. Alone in the middle (face only) there is nothing to join.
   const joined = state.settings.display.joined && state.settings.features.mascot && !compact && !tucked;
   const brokenNote = state.agents.claude.note.startsWith('Port ');
+  // At the screen's top edge there is no room above the pill for the overlay's snow, so it lies on the pill itself.
+  const snowCap = festiveOn && state.festive.snow && !state.place.floating && !bottom && mode === 'idle' && !tucked && !compact;
   const face: Face = faceFor({
     mood: strongestMood(state.agents.mood, watchMood(Boolean(state.finished.watch), state.finished.doneAt, now)),
     hovering: isHover || near,
@@ -299,7 +324,7 @@ export function App() {
   });
 
   return (
-    <div className={`stage ${bottom ? 'edge-bottom' : 'edge-top'} ${smoke?.backdrop ? 'backdrop' : ''} ${state.place.floating ? 'floating' : ''} ${dragging ? 'dragging' : ''} ${compact ? 'face-only' : ''} ${tucked ? 'tucked' : ''} ${tucked && state.agents.mood === 'working' ? 'busy' : ''} ${joined ? 'joined' : ''}`}>
+    <div className={`stage ${bottom ? 'edge-bottom' : 'edge-top'} ${smoke?.backdrop ? 'backdrop' : ''} ${state.place.floating ? 'floating' : ''} ${dragging ? 'dragging' : ''} ${compact ? 'face-only' : ''} ${tucked ? 'tucked' : ''} ${tucked && state.agents.mood === 'working' ? 'busy' : ''} ${joined ? 'joined' : ''} ${snowCap ? 'snow-cap' : ''}`}>
       {smoke?.faces ? <FaceSheet /> : (
         <>
           {state.settings.features.mascot && (

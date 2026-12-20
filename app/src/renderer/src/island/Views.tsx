@@ -83,6 +83,7 @@ const BANNER_ICON: Record<BannerKind, string> = {
   steam: 'gamepad',
   app: 'bell',
   notify: 'bell',
+  festive: 'snow',
 };
 
 export function BannerView({ banner, now }: { banner: Banner; now: number }) {

@@ -385,6 +385,7 @@ function Features({ info, update }: { info: SettingsInfo; update: (p: Patch) => 
         <FeatureRow {...p} k="converter" label="Converter" hint="Convert images on the shelf between PNG, JPG and WebP, and Markdown, Word, HTML and text files to HTML or PDF. Done on this PC." />
       </Group>
       <Group title="System">
+        {p.info.festiveSeason && <FeatureRow {...p} k="winter" label="Winter" hint="Snow on your desktop, Blink's bulldozer and sleigh. Until 6 January." />}
         <FeatureRow {...p} k="keepAwake" label="Keep awake" hint="A switch in the island that stops the screen from sleeping." />
         <FeatureRow {...p} k="battery" label="Battery" hint="Plugged in, unplugged, full and low battery alerts, plus the battery level of connected Bluetooth devices that report one.">
           <Row label="Low battery at"><NumberField label="Low battery percent" value={s.battery.lowPercent} min={5} max={50} suffix="%" onChange={(n) => update({ battery: { lowPercent: n } })} /></Row>

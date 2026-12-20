@@ -10,7 +10,7 @@ import type { DocFormat } from '../../../shared/convert';
 import type { CalendarEvent, ClipItem, ConvertFormat, IslandState, PanelTab, SessionSource, ShelfItem, WatchCondition, WatchTarget } from '../../../shared/types';
 import { AGENT_NAMES } from '../../../shared/types';
 
-const TABS: { id: PanelTab; icon: string; label: string; feature: (f: IslandState['settings']['features']) => boolean }[] = [
+const TABS: { id: PanelTab; icon: string; label: string; feature: (f: IslandState['settings']['features'], s: IslandState) => boolean }[] = [
   { id: 'media', icon: 'home', label: 'Home', feature: () => true },
   { id: 'agents', icon: 'agents', label: 'Agents', feature: (f) => f.agents || f.usage },
   { id: 'map', icon: 'map', label: 'Work map', feature: (f) => f.map },
@@ -21,10 +21,12 @@ const TABS: { id: PanelTab; icon: string; label: string; feature: (f: IslandStat
   { id: 'calendar', icon: 'calendar', label: 'Calendar', feature: (f) => f.calendar },
   { id: 'finished', icon: 'bell', label: 'Finished alerts', feature: (f) => f.downloads || f.steam || f.watchApp },
   { id: 'system', icon: 'system', label: 'System', feature: (f) => f.keepAwake || f.battery || f.privacy || f.hud || f.displays },
+  // Only in the festive season (main decides), whether winter is on or off, so it can be turned back on.
+  { id: 'winter', icon: 'snow', label: 'Winter', feature: (_f, s) => Boolean(s.festive?.season) },
 ];
 
 export function visibleTabs(state: IslandState) {
-  return TABS.filter((t) => t.feature(state.settings.features));
+  return TABS.filter((t) => t.feature(state.settings.features, state));
 }
 
 export function Panel({ state, tab, setTab, now, fileOver }: { state: IslandState; tab: PanelTab; setTab: (t: PanelTab) => void; now: number; fileOver: boolean }) {
@@ -81,8 +83,37 @@ export function Panel({ state, tab, setTab, now, fileOver }: { state: IslandStat
             {tab === 'calendar' && <Calendar state={state} now={now} />}
             {tab === 'system' && <System state={state} now={now} />}
             {tab === 'finished' && <Finished state={state} now={now} />}
+            {tab === 'winter' && <Winter state={state} />}
           </>
         )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Winter: the festive update's buttons (the overlay itself is drawn by its own window) -----------
+
+function Winter({ state }: { state: IslandState }) {
+  const on = state.festive.on;
+  return (
+    <div className="card-row">
+      <div className="tile grow">
+        <div className="tile-label">Winter</div>
+        <div className="winter-row">
+          <button type="button" className={`toggle ${on ? 'on' : ''}`} role="switch" aria-checked={on} onClick={() => window.helo.setWinter(!on)}>
+            <Icon name="snow" size={14} />
+            {on ? 'On' : 'Off'}
+          </button>
+          {on && (
+            <>
+              <button type="button" className={`toggle ${state.festive.snow ? 'on' : ''}`} role="switch" aria-checked={state.festive.snow} onClick={() => window.helo.festive('snow')}>Snow</button>
+              <button type="button" className="btn narrow" onClick={() => window.helo.festive('plow')}>Bulldozer</button>
+              <button type="button" className="btn narrow" onClick={() => window.helo.festive('snowman')}>Snowman</button>
+              <button type="button" className="btn narrow" onClick={() => window.helo.festive('yeti')}>Yeti</button>
+              <button type="button" className="btn narrow" onClick={() => window.helo.festive('sleigh')}>Sleigh</button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

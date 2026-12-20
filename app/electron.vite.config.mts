@@ -22,6 +22,7 @@ export default defineConfig({
         input: {
           island: resolve(__dirname, 'src/renderer/island.html'),
           settings: resolve(__dirname, 'src/renderer/settings.html'),
+          festive: resolve(__dirname, 'src/renderer/festive.html'),
         },
       },
     },

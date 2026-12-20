@@ -2,7 +2,7 @@
 // local bridge for agent hooks, the Windows helper and all persisted data.
 import {
   app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage, globalShortcut, clipboard, safeStorage,
-  powerSaveBlocker, ClipboardItem, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents,
+  powerSaveBlocker, powerMonitor, ClipboardItem, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents,
 } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -46,9 +46,10 @@ import { formatDuration } from '../shared/time';
 import { nextRepeat } from '../shared/playback';
 import { DICTATION_VK, nextDictation } from '../shared/dictation';
 import { transcribe, cleanGroqKey, GroqError } from './groq';
+import { isFestiveSeason, seasonYear, shouldAnnounce, eveningPlowDue, nextSleighMs, windowLedge, groundY, FROST_IDLE_S, FESTIVE_ACTIONS, type FestiveAction, type Ledge } from './festive';
 import { parseWebMessage, trackerEvent, webBanner, pairingCode, chromePath, WEB_SOURCE, WEB_SILENCE_MS, PAIR_WINDOW_MS } from './webchat';
 import type {
-  AgentName, Banner, Behavior, ConnectionState, ConvertFormat, FinishedItem, IslandState, PermissionView, Settings, SettingsInfo,
+  AgentName, Banner, Behavior, FestiveMessage, ConnectionState, ConvertFormat, FinishedItem, IslandState, PermissionView, Settings, SettingsInfo,
   StartupApp, WatchCondition, WatchTarget, DocFormat, DictationState,
 } from '../shared/types';
 import { AGENT_NAMES } from '../shared/types';
@@ -184,6 +185,7 @@ const state: IslandState = {
   faceOnly: false,
   tucked: false,
   place: { edge: 'top', floating: false },
+  festive: { season: false, on: false, snow: true },
 };
 
 /** Merges a patch into the state and sends it to the island. */
@@ -594,6 +596,7 @@ function applySettings(prev: Settings | null) {
   if (!prev || prev.links.on !== settings.links.on) syncLinkHandler();
   refreshConnections();
   if (!prev || prev.features.battery !== settings.features.battery) void refreshBluetooth();
+  syncFestive();
 }
 
 function syncHelperFeatures() {
@@ -628,6 +631,7 @@ function settingsInfo(): SettingsInfo {
     webConnected,
     webPairing: Date.now() <= webPairUntil,
     groqKeySaved: Boolean(groqKey()),
+    festiveSeason: isFestiveSeason(new Date()),
   };
 }
 
@@ -821,7 +825,7 @@ function setIslandSize(size: IslandSize) {
   }, 480);
 }
 
-function pageUrl(page: 'island' | 'settings', win: BrowserWindow) {
+function pageUrl(page: 'island' | 'settings' | 'festive', win: BrowserWindow) {
   const dev = process.env.ELECTRON_RENDERER_URL;
   if (dev && !app.isPackaged) return win.loadURL(`${dev}/${page}.html`);
   return win.loadFile(path.join(__dirname, '../renderer', `${page}.html`));
@@ -1747,6 +1751,7 @@ async function loadShelfIcons() {
 const isIsland = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(island && !island.isDestroyed() && e.sender === island.webContents);
 const isSettings = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(settingsWin && !settingsWin.isDestroyed() && e.sender === settingsWin.webContents);
 const isOurs = (e: IpcMainEvent | IpcMainInvokeEvent) => isIsland(e) || isSettings(e);
+const isFestive = (e: IpcMainEvent | IpcMainInvokeEvent) => Boolean(festiveWin && !festiveWin.isDestroyed() && e.sender === festiveWin.webContents);
 
 function on(channel: string, guard: (e: IpcMainEvent) => boolean, fn: (e: IpcMainEvent, ...args: unknown[]) => void) {
   ipcMain.on(channel, (e, ...args) => {
@@ -1965,6 +1970,32 @@ function registerIpc() {
   on('banner:click', isIsland, () => {
     banners.click();
   });
+  // The Winter tab. Main checks the season again: nothing from a page can start winter outside it.
+  on('festive:act', isIsland, (_e, action) => {
+    if (!(FESTIVE_ACTIONS as readonly unknown[]).includes(action) || !festiveActive()) return;
+    festiveAct(action as FestiveAction);
+  });
+  on('festive:winter', isIsland, (_e, v) => {
+    if (!isFestiveSeason(new Date())) return;
+    const prev = settings;
+    settings = updateSettings(settings, { features: { winter: v === true } });
+    writeJson(userFile('settings.json'), settings);
+    applySettings(prev);
+  });
+  on('festive:pill', isIsland, (_e, r) => {
+    const m = r as { x?: unknown; y?: unknown; width?: unknown; height?: unknown } | null;
+    const ok = m && [m.x, m.y, m.width, m.height].every((n) => typeof n === 'number' && Number.isFinite(n));
+    pillRect = ok ? { x: m.x as number, y: m.y as number, width: m.width as number, height: m.height as number } : null;
+    sendFestiveScene();
+  });
+  on('festive:ready', isFestive, () => {
+    festiveReady = true;
+    sendFestive({ type: 'snow', on: settings.festive.snow });
+    sendFestive({ type: 'idle', idle: festiveIdle });
+    lastFestiveScene = '';
+    sendFestiveScene();
+    applyFestiveRun(true);
+  });
   // The island's right-click menu.
   on('island:aside', isIsland, (_e, forever) => stepAside(forever === true ? Infinity : ASIDE_MS));
   on('app:quit', isIsland, () => app.quit());
@@ -2139,11 +2170,16 @@ function applyFullscreen() {
   // A waiting Allow/Deny card is worth showing even over a game, and even when asked to step aside.
   const hide = pending.size === 0 && (aside || (fullscreenAhead && settings.display.hideInFullscreen && !panelOpen));
   if (hide && island.isVisible()) island.hide();
-  else if (!hide && !island.isVisible()) island.showInactive();
+  else if (!hide && !island.isVisible()) {
+    island.showInactive();
+    // The winter overlay is always on top too: the island goes back above it.
+    if (festiveWin && !festiveWin.isDestroyed()) island.moveTop();
+  }
+  applyFestiveRun();
 }
 
 async function pollForeground() {
-  const wanted = settings.display.compact === 'browsers' || settings.display.hideInFullscreen || settings.display.tuck;
+  const wanted = settings.display.compact === 'browsers' || settings.display.hideInFullscreen || settings.display.tuck || Boolean(festiveWin);
   if (foregroundBusy || testMode || !helper || helper.status !== 'running' || !wanted) return;
   foregroundBusy = true;
   try {
@@ -2153,6 +2189,8 @@ async function pollForeground() {
       foregroundApp = name;
       const d = targetDisplay().bounds;
       fullscreenAhead = full === '1' && Number(left) === d.x && Number(top) === d.y;
+      // The winter overlay pauses for a fullscreen app or game even when the island is set to stay.
+      festiveFullscreen = fullscreenAhead;
       // The desktop and the taskbar send no place, and nothing of theirs is under the island.
       const [wl, wt, wr, wb, ml, mt, mr, mb] = rect.map(Number);
       windowAhead = rect.length === 8 && ml === d.x && mt === d.y && windowUnder(
@@ -2161,7 +2199,12 @@ async function pollForeground() {
         pillBox(),
         { left: d.x, top: d.y, right: d.x + d.width, bottom: d.y + d.height },
       );
+      // Snow settles on the top edge of the window in front (when it is on the island's display).
+      festiveLedge = rect.length === 8 && ml === d.x && mt === d.y
+        ? windowLedge({ left: wl, top: wt, right: wr, bottom: wb }, { left: ml, top: mt, right: mr, bottom: mb }, d)
+        : null;
     }
+    sendFestiveScene();
     applyFullscreen();
     applyFaceOnly();
     applyTucked();
@@ -2182,6 +2225,215 @@ function sendCursor() {
   if (Math.abs(x - lastCursor.x) < 0.02 && Math.abs(y - lastCursor.y) < 0.02) return;
   lastCursor = { x, y };
   island.webContents.send('cursor', lastCursor);
+}
+
+// ---------------------------------------------------------------------------
+// The festive update: winter on the desktop, 1 December to 6 January only (see festive.ts)
+
+let festiveWin: BrowserWindow | null = null;
+let festiveReady = false;
+/** The pill's place inside the island window, as the island's page measured it. */
+let pillRect: { x: number; y: number; width: number; height: number } | null = null;
+/** The top edge of the window in front, in the overlay's pixels, from the foreground poll. */
+let festiveLedge: Ledge | null = null;
+/** A fullscreen app or game is in front on the island's display (whatever the island itself does about it). */
+let festiveFullscreen = false;
+let screenLocked = false;
+let festiveIdle = false;
+let festiveShown = false;
+let lastFestiveScene = '';
+let lastFestiveCursor = { x: -1, y: -1 };
+let plowDay = '';
+let sleighAt = 0;
+let festiveDisplayId = 0;
+
+/** Winter runs only in season and while its switch is on. Checked again on every action. */
+function festiveActive(): boolean {
+  return !testMode && isFestiveSeason(new Date()) && settings.features.winter;
+}
+
+function sendFestive(msg: FestiveMessage) {
+  if (festiveWin && !festiveWin.isDestroyed() && festiveReady) festiveWin.webContents.send('festive', msg);
+}
+
+/** Makes or removes the overlay to match the season and the switch, and tells the island. */
+function syncFestive() {
+  const season = !testMode && isFestiveSeason(new Date());
+  const on = festiveActive();
+  const next = { season, on, snow: settings.festive.snow };
+  if (JSON.stringify(next) !== JSON.stringify(state.festive)) push({ festive: next });
+  if (on && !festiveWin) createFestive();
+  else if (!on && festiveWin) destroyFestive();
+  else if (on && festiveWin && festiveDisplayId !== targetDisplay().id) placeFestive();
+}
+
+/**
+ * The overlay: transparent, frameless, always on top (below the island), never focusable, out of the
+ * taskbar and Alt+Tab, and click-through, so it never takes a click or the keyboard from anything.
+ */
+function createFestive() {
+  const win = new BrowserWindow({
+    ...targetDisplay().bounds,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    focusable: false,
+    hasShadow: false,
+    thickFrame: false,
+    webPreferences: {
+      preload: preloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+      // Hidden while paused, it must not keep drawing in the background either.
+      backgroundThrottling: true,
+    },
+  });
+  festiveWin = win;
+  festiveReady = false;
+  festiveShown = false;
+  win.setIgnoreMouseEvents(true);
+  win.setAlwaysOnTop(true, 'floating');
+  lockDown(win.webContents);
+  placeFestive();
+  pageUrl('festive', win);
+  win.on('closed', () => {
+    if (festiveWin !== win) return;
+    festiveWin = null;
+    festiveReady = false;
+  });
+  win.webContents.on('render-process-gone', () => {
+    festiveReady = false;
+    festiveShown = false;
+    if (!win.isDestroyed()) win.webContents.reload();
+  });
+  // The first sleigh comes a while after the start, then every one to two hours.
+  sleighAt = Date.now() + nextSleighMs(Math.random()) / 2;
+}
+
+function destroyFestive() {
+  const win = festiveWin;
+  festiveWin = null;
+  festiveReady = false;
+  festiveShown = false;
+  if (win && !win.isDestroyed()) win.destroy();
+}
+
+/** Covers the island's display exactly (moved when the island goes to another display). */
+function placeFestive() {
+  if (!festiveWin || festiveWin.isDestroyed()) return;
+  const d = targetDisplay();
+  festiveDisplayId = d.id;
+  festiveWin.setBounds(d.bounds);
+  lastFestiveScene = '';
+  sendFestiveScene();
+}
+
+/** Shows and runs the overlay, or hides and stops it: off while the screen is locked or a fullscreen app is in front. */
+function applyFestiveRun(force = false) {
+  if (!festiveWin || festiveWin.isDestroyed() || !festiveReady) return;
+  const run = !screenLocked && !festiveFullscreen;
+  if (run === festiveShown && !force) return;
+  festiveShown = run;
+  sendFestive({ type: 'run', on: run });
+  if (run) {
+    festiveWin.showInactive();
+    festiveWin.setIgnoreMouseEvents(true);
+    // Both are always on top; the one raised last is above, and that must be the island.
+    if (island && !island.isDestroyed() && island.isVisible()) island.moveTop();
+  } else {
+    festiveWin.hide();
+  }
+}
+
+/** Where snow can lie: the taskbar's edge, the island's pill and the window in front. Sent only when it changes. */
+function sendFestiveScene() {
+  if (!festiveWin || festiveWin.isDestroyed() || !festiveReady) return;
+  const d = targetDisplay();
+  let pill: { x0: number; x1: number; y: number; h: number } | null = null;
+  if (pillRect && island && !island.isDestroyed() && island.isVisible() && pillRect.width > 4) {
+    const b = island.getBounds();
+    const x0 = b.x + pillRect.x - d.bounds.x;
+    const y = b.y + pillRect.y - d.bounds.y;
+    pill = { x0: Math.round(x0), x1: Math.round(x0 + pillRect.width), y: Math.round(y), h: Math.round(pillRect.height) };
+  }
+  const msg: FestiveMessage = { type: 'scene', ground: groundY(d.bounds, d.workArea), island: pill, ledge: festiveLedge };
+  const key = JSON.stringify(msg);
+  if (key === lastFestiveScene) return;
+  lastFestiveScene = key;
+  sendFestive(msg);
+}
+
+/** The pointer, for wiping the frost. Only sent while the overlay runs and the pointer has moved. */
+function sendFestiveCursor() {
+  if (!festiveWin || !festiveReady || !festiveShown) return;
+  const p = screen.getCursorScreenPoint();
+  if (p.x === lastFestiveCursor.x && p.y === lastFestiveCursor.y) return;
+  lastFestiveCursor = { x: p.x, y: p.y };
+  const b = targetDisplay().bounds;
+  sendFestive({ type: 'cursor', x: p.x - b.x, y: p.y - b.y });
+}
+
+function festiveAct(action: FestiveAction) {
+  if (action === 'snow') {
+    settings = updateSettings(settings, { festive: { snow: !settings.festive.snow } });
+    writeJson(userFile('settings.json'), settings);
+    push({ settings });
+    syncFestive();
+    sendFestive({ type: 'snow', on: settings.festive.snow });
+    return;
+  }
+  sendFestive({ type: 'act', what: action });
+}
+
+/** Opens the panel on the Winter tab (a click on the "Festive update" banner). */
+function openWinterTab() {
+  if (!island || island.isDestroyed() || !islandReady || !state.festive.season) return;
+  holdOpenUntil = Date.now() + 8000;
+  island.webContents.send('island:open', 'winter');
+}
+
+/** Once a second: the season, the banner, idle frost, the evening bulldozer and the sleigh. */
+function festiveTick(now: number, ticks: number) {
+  if (ticks % 60 === 1) syncFestive(); // the season starts and ends at midnight
+  if (!festiveActive()) return;
+  const date = new Date(now);
+  if (ticks >= 5 && islandReady && shouldAnnounce(settings.festive.seenYear, date)) {
+    settings = updateSettings(settings, { festive: { seenYear: seasonYear(date) } });
+    writeJson(userFile('settings.json'), settings);
+    push({ settings });
+    showBanner({ kind: 'festive', title: 'Festive update', text: 'Tap to try!' }, 15_000, openWinterTab);
+  }
+  if (!festiveReady || !festiveWin) return;
+  // The display changed size or scale (or the taskbar moved): cover it again and send the new edges.
+  const d = targetDisplay();
+  const wb = festiveWin.getBounds();
+  if (d.id !== festiveDisplayId || Math.abs(wb.x - d.bounds.x) > 2 || Math.abs(wb.y - d.bounds.y) > 2 || Math.abs(wb.width - d.bounds.width) > 2 || Math.abs(wb.height - d.bounds.height) > 2) placeFestive();
+  else sendFestiveScene();
+  if (ticks % 5 === 0) {
+    const idle = powerMonitor.getSystemIdleTime() >= FROST_IDLE_S;
+    if (idle !== festiveIdle) {
+      festiveIdle = idle;
+      sendFestive({ type: 'idle', idle });
+    }
+  }
+  const plow = eveningPlowDue(date, plowDay);
+  if (plow.due && festiveShown) {
+    plowDay = plow.day;
+    sendFestive({ type: 'act', what: 'plow' });
+  }
+  if (now >= sleighAt && festiveShown) {
+    sleighAt = now + nextSleighMs(Math.random());
+    sendFestive({ type: 'act', what: 'sleigh' });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2362,6 +2614,7 @@ app.whenReady().then(async () => {
     // Half a minute after start, then every ten minutes.
     if (ticks % 600 === 30) void checkDisk(now);
     void pollForeground();
+    festiveTick(now, ticks);
     if (ticks % 900 === 0) refreshCalendar().catch(() => {});
     if (ticks % 300 === 0) void refreshBluetooth();
     if (ticks % 300 === 150) refreshCodexUsage();
@@ -2372,7 +2625,15 @@ app.whenReady().then(async () => {
       refreshTray();
     }
   }, 1000);
-  setInterval(sendCursor, 66);
+  setInterval(() => {
+    sendCursor();
+    sendFestiveCursor();
+  }, 66);
+  // The overlay stops drawing while the screen is locked or the PC sleeps.
+  powerMonitor.on('lock-screen', () => { screenLocked = true; applyFestiveRun(); });
+  powerMonitor.on('unlock-screen', () => { screenLocked = false; applyFestiveRun(); });
+  powerMonitor.on('suspend', () => { screenLocked = true; applyFestiveRun(); });
+  powerMonitor.on('resume', () => { screenLocked = false; applyFestiveRun(); });
   applySettings(null);
   loadShelfIcons();
   // The app was started by a link: run it once the island is up.

@@ -27,6 +27,7 @@ export const DEFAULT_FEATURES: FeatureFlags = {
   notifications: true,
   disk: true,
   dictation: false, // listens to the microphone while the key is held, so it is opt-in
+  winter: true, // only ever runs in the festive season, whatever this says
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -43,6 +44,7 @@ export const DEFAULT_SETTINGS: Settings = {
   shelf: { screenshots: true },
   sound: { on: true, volume: 60, fullscreen: true },
   links: { on: true },
+  festive: { seenYear: 0, snow: true },
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -99,6 +101,7 @@ export function normalizeSettings(raw: unknown, base: Settings = DEFAULT_SETTING
   const lnk = isObj(r.links) ? r.links : {};
   const notif = isObj(r.notifications) ? r.notifications : {};
   const dict = isObj(r.dictation) ? r.dictation : {};
+  const fest = isObj(r.festive) ? r.festive : {};
   return {
     features,
     notifications: { apps: cleanApps(notif.apps, base.notifications.apps) },
@@ -121,6 +124,7 @@ export function normalizeSettings(raw: unknown, base: Settings = DEFAULT_SETTING
     shelf: { screenshots: bool(sh.screenshots, base.shelf.screenshots) },
     sound: { on: bool(snd.on, base.sound.on), volume: int(snd.volume, 0, 100, base.sound.volume), fullscreen: bool(snd.fullscreen, base.sound.fullscreen) },
     links: { on: bool(lnk.on, base.links.on) },
+    festive: { seenYear: int(fest.seenYear, 0, 9999, base.festive.seenYear), snow: bool(fest.snow, base.festive.snow) },
   };
 }
 

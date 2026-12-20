@@ -53,7 +53,7 @@ export interface PermissionView {
   receivedAt: number;
 }
 
-export type BannerKind = 'done' | 'input' | 'info' | 'warn' | 'timer' | 'battery' | 'calendar' | 'privacy' | 'download' | 'steam' | 'app' | 'notify';
+export type BannerKind = 'done' | 'input' | 'info' | 'warn' | 'timer' | 'battery' | 'calendar' | 'privacy' | 'download' | 'steam' | 'app' | 'notify' | 'festive';
 
 export interface Banner {
   kind: BannerKind;
@@ -291,6 +291,8 @@ export interface FeatureFlags {
   disk: boolean;
   /** Hold a key and talk: the words are typed where the cursor is (Windows' own speech recognition, on this PC). */
   dictation: boolean;
+  /** Winter on the desktop in the festive season (1 December to 6 January only; see main/festive.ts). */
+  winter: boolean;
 }
 
 /** The key held down to dictate. Right Alt is AltGr on many keyboards, so it is not the default. */
@@ -346,6 +348,8 @@ export interface Settings {
   sound: { on: boolean; volume: number; fullscreen: boolean };
   /** helo:// links from scripts and shortcuts. */
   links: { on: boolean };
+  /** `seenYear`: the season whose "Festive update" banner was shown. `snow`: snow is falling. */
+  festive: { seenYear: number; snow: boolean };
 }
 
 export interface WatchTarget {
@@ -414,6 +418,8 @@ export interface IslandState {
   flying?: boolean;
   /** Where the island sits now: which way it opens, and whether it is away from the screen edge. */
   place: { edge: Edge; floating: boolean };
+  /** `season`: it is the festive season (the Winter tab shows). `on`: winter is on the desktop now. */
+  festive: { season: boolean; on: boolean; snow: boolean };
 }
 
 export type PanelTab =
@@ -426,7 +432,8 @@ export type PanelTab =
   | 'shelf'
   | 'system'
   | 'calendar'
-  | 'finished';
+  | 'finished'
+  | 'winter';
 
 export interface DisplayInfo {
   id: number;
@@ -454,6 +461,8 @@ export interface SettingsInfo {
   webPairing: boolean;
   /** Whether a Groq key for Whisper dictation is saved (the key itself never leaves the main process). */
   groqKeySaved: boolean;
+  /** It is the festive season, so the Winter switch is offered. */
+  festiveSeason: boolean;
 }
 
 /** An app that starts when the user signs in to Windows. */
@@ -468,6 +477,23 @@ export interface StartupApp {
   /** Small icon as a data URL, when Windows has one. */
   icon?: string;
 }
+
+/** What the main process tells the winter overlay. Positions are in the overlay's own pixels. */
+export type FestiveMessage =
+  | {
+    type: 'scene';
+    /** The taskbar's top edge (or the screen's bottom). */
+    ground: number;
+    /** The closed island's pill, or null while it is hidden. */
+    island: { x0: number; x1: number; y: number; h: number } | null;
+    /** The top edge of the window in front, or null. */
+    ledge: { x0: number; x1: number; y: number } | null;
+  }
+  | { type: 'cursor'; x: number; y: number }
+  | { type: 'idle'; idle: boolean }
+  | { type: 'run'; on: boolean }
+  | { type: 'snow'; on: boolean }
+  | { type: 'act'; what: 'plow' | 'snowman' | 'yeti' | 'sleigh' };
 
 export interface ActionResult {
   ok: boolean;
@@ -549,6 +575,15 @@ export interface HeloApi {
   refreshDisplays(): void;
   openSettings(section?: string): void;
   bannerClick(): void;
+  /** A button in the Winter tab: snow on or off, or send the bulldozer, a snowman, the yeti or the sleigh. */
+  festive(action: 'snow' | 'plow' | 'snowman' | 'yeti' | 'sleigh'): void;
+  /** The Winter switch (only in season). */
+  setWinter(on: boolean): void;
+  /** Where the island's pill is in its window, so snow can lie on it. */
+  festivePill(rect: { x: number; y: number; width: number; height: number } | null): void;
+  // Winter overlay window
+  onFestive(fn: (msg: FestiveMessage) => void): () => void;
+  festiveReady(): void;
   /** The island leaves the screen: for a minute, or (`forever`) until it is shown again from the tray. */
   stepAside(forever: boolean): void;
   quit(): void;

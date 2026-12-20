@@ -650,3 +650,21 @@ input[type="range"]:disabled::-webkit-slider-runnable-track { background: linear
 .dict-bars.still i { animation: none; transform: scaleY(0.35); opacity: 0.6; }
 @keyframes dict-level { 0% { transform: scaleY(0.3); } 50% { transform: scaleY(0.95); } 100% { transform: scaleY(0.5); } }
 @media (prefers-reduced-motion: reduce) { .dict-bars i { animation: none; transform: scaleY(0.6); } }
+
+/* ---- Winter (festive season only) ------------------------------------------ */
+
+.winter-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.winter-row .btn { height: 28px; font-size: 11.5px; }
+/* Snow lying on the pill while it sits at the top edge (the overlay draws it when there is room above). */
+.stage.snow-cap .island .island-content::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 0;
+  height: 4px;
+  border-radius: 0 0 3px 3px;
+  background: linear-gradient(#ffffff, #d6deee);
+  box-shadow: 0 1px 3px rgba(170, 195, 240, 0.35);
+  pointer-events: none;
+}
