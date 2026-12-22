@@ -3,6 +3,9 @@
 // and the bulldozer and the snowmen take real snow out of it. Amounts of snow are areas in square
 // pixels (height times column width), so whatever is taken out can be put back somewhere else.
 
+/** The snow that tumbles down for a snowman when there is no pile: clumps of `each` (an area), up to `spread` px off. */
+export const SHOWER = { clumps: 44, each: 40, spread: 26 };
+
 export interface RelaxResult {
   /** How much height moved in this pass (0 when the pile is at rest). */
   moved: number;

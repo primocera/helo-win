@@ -83,7 +83,7 @@ export class FlingBody {
 
   clampAlong(edge: FlingEdge, pos: number): number {
     if (edge === 'top' || edge === 'bottom') {
-      // The island's own limits (its panel must fit on the screen), not the prototype's LINE_W / 2 + 10.
+      // The prototype's limits, and the island's own.
       const lo = Math.max(this.b.alongMin, this.b.minX + LINE_W / 2 + 10), hi = Math.min(this.b.alongMax, this.b.maxX - LINE_W / 2 - 10);
       return lo > hi ? (this.b.minX + this.b.maxX) / 2 : Math.min(hi, Math.max(lo, pos));
     }
@@ -185,6 +185,16 @@ export class FlingBody {
   }
 
   // ---- the finger ---------------------------------------------------------------------------------
+  /** On it, or within 30 px of it. */
+  hit(x: number, y: number): boolean {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < N; i++) {
+      x0 = Math.min(x0, this.px[i]); x1 = Math.max(x1, this.px[i]);
+      y0 = Math.min(y0, this.py[i]); y1 = Math.max(y1, this.py[i]);
+    }
+    const pad = 30;
+    return x > x0 - pad && x < x1 + pad && y > y0 - pad && y < y1 + pad;
+  }
   press(x: number, y: number) {
     const f = this.finger;
     f.x = x; f.y = y;
@@ -434,6 +444,17 @@ export class FlingBody {
     for (let i = 0; i < N; i++) { r0 = Math.min(r0, this.ry[i]); r1 = Math.max(r1, this.ry[i]); }
     return Math.max(0, Math.min(1, ((r1 - r0) - LINE_H * 1.6) / (BALL_R * 2 - LINE_H * 1.6)));
   }
+}
+
+/**
+ * How fast the pointer was moving when it let go (px/s), as the prototype measures it: over its moves in the last
+ * 110 ms (at least 16 ms apart). Held still before letting go, it is not thrown.
+ */
+export function flingSpeed(trail: { x: number; y: number; t: number }[], at: number): { vx: number; vy: number } {
+  const h = trail.filter((p) => at - p.t < 110);
+  if (h.length < 2) return { vx: 0, vy: 0 };
+  const a = h[0], b = h[h.length - 1], dt = Math.max(16, b.t - a.t) / 1000;
+  return { vx: (b.x - a.x) / dt, vy: (b.y - a.y) / dt };
 }
 
 /** The fixed physics step and the frame loop's limits, as in the prototype. */

@@ -4,7 +4,7 @@
 // alone and Blink's sleigh flies past. The drawing and physics are ported from the approved prototype,
 // site/public/festive-test.html; changes from it are noted where they are made.
 import type { FestiveMessage } from '../../../shared/types';
-import { SnowField, driftProfile } from './snowfield';
+import { SnowField, driftProfile, SHOWER } from './snowfield';
 import { SnowLayer } from './snowlayer';
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -35,6 +35,9 @@ const REPOSE = 2.2;
 /** The thin layer the bulldozer's blade leaves behind. */
 const FLOOR = 2;
 let W = 0, H = 0, dpr = 1, groundY = 0;
+/** The ground as main last sent it: it can come before this page has its new size. */
+let groundWant = 0;
+const groundIn = () => (groundWant ? clamp(groundWant, 40, H || groundWant) : H);
 /** The wind blows mostly one way all session, so drifts pile up at that end and cornices hang off it. */
 const lee = Math.random() < 0.5 ? 1 : -1;
 const groundPh = [rand(0, 6.3), rand(0, 6.3), rand(0, 6.3)];
@@ -67,7 +70,7 @@ function resize() {
   const changed = W !== window.innerWidth || H !== window.innerHeight;
   W = window.innerWidth; H = window.innerHeight;
   canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-  if (!groundY) groundY = H;
+  groundY = groundIn();
   const n = Math.ceil(W / COL) + 1;
   if (n !== ground.n) {
     const first = ground.n === 0;
@@ -167,21 +170,30 @@ function newFlake(f: Flake | null, anywhere = false): Flake {
 }
 
 // ---- ice: icicles along the top and under the island, frost creeping in from the edges ----------
-interface Icicle { x: number; by: number; max: number; w: number; d: number; j: number }
+/** `u`: it hangs under the island, this far along it (0 to 1). */
+interface Icicle { x: number; by: number; max: number; w: number; d: number; j: number; u?: number }
 let icicles: Icicle[] = [], iceLevel = 0, iceTarget = 0, iceRate = 1 / 30, frostUsed = false;
 function makeIcicles() {
   icicles = [];
   for (let x = rand(2, 8); x < W; x += rand(7, 17)) {
     icicles.push({ x, by: 0, max: (6 + Math.random() ** 2 * 32) * S, w: rand(3, 6.5), d: Math.random() * 0.5, j: rand(-1.5, 1.5) });
   }
-  if (isl && isl.y + isl.h < H - 40) {
-    const r = Math.min(isl.h / 2, 14);
-    for (let x = isl.x0 + r; x < isl.x1 - r; x += rand(6, 10)) {
-      icicles.push({ x, by: isl.y + isl.h - 1, max: rand(4, 15) * S, w: rand(2.5, 4.5), d: Math.random() * 0.5, j: rand(-1, 1) });
-    }
+  for (let u = 0; u < 1; u += rand(0.03, 0.05)) {
+    icicles.push({ x: 0, by: 0, u, max: rand(4, 15) * S, w: rand(2.5, 4.5), d: Math.random() * 0.5, j: rand(-1, 1) });
+  }
+  hangIcicles();
+}
+/** Keeps the island's icicles under it as it changes size. None under the thin line, or when it sits at the bottom. */
+function hangIcicles() {
+  const on = isl && isl.h > 20 && isl.y + isl.h < H - 40 ? isl : null;
+  for (const c of icicles) {
+    if (c.u === undefined) continue;
+    if (!on) { c.w = -Math.abs(c.w); continue; }
+    const r = Math.min(on.h / 2, 14);
+    c.x = on.x0 + r + c.u * (on.x1 - on.x0 - 2 * r); c.by = on.y + on.h - 1; c.w = Math.abs(c.w);
   }
 }
-const icicleLen = (c: Icicle) => c.max * ease((iceLevel - c.d) / (1 - c.d));
+const icicleLen = (c: Icicle) => (c.w < 0 ? 0 : c.max) * ease((iceLevel - c.d) / (1 - c.d));
 
 const frost = document.createElement('canvas');
 const fctx = frost.getContext('2d')!;
@@ -282,6 +294,27 @@ function buildBest(x0: number, x1: number): Snowman | null {
   }
   return best >= 0.5 ? buildSnowman(bx) : null;
 }
+/**
+ * Asked for a snowman when no pile is deep enough (the bulldozer has just been): snow tumbles down in one place first,
+ * and the snowman is dug from that. `yeti`: it was the yeti that was asked for, so it comes for this one.
+ */
+const orders: { x: number; t: number; yeti: boolean }[] = [];
+function orderSnowman(forYeti: boolean) {
+  if (orders.length || snowmen.length >= 6) return;
+  let x = W / 2;
+  for (let k = 0; k < 20; k++) {
+    x = rand(W * 0.2, W * 0.8);
+    if (!snowmen.some((m) => Math.abs(m.x - x) < 70)) break;
+  }
+  orders.push({ x, t: 0, yeti: forYeti });
+  for (let k = 0; k < SHOWER.clumps; k++) clump(x + rand(-SHOWER.spread, SHOWER.spread), groundY - hAt(x) - rand(90, 330), 0, 0, SHOWER.each);
+}
+function updateOrders(h: number) {
+  const o = orders[0];
+  if (!o || (o.t += h) < 1.5) return;
+  orders.shift();
+  if (buildSnowman(o.x) && o.yeti) startYeti();
+}
 /** Smashed or knocked over: its snow flies off as snowballs and clumps, and goes back into the pile. */
 function burst(m: Snowman, dir: number, power: number) {
   const i = snowmen.indexOf(m);
@@ -344,6 +377,7 @@ function update(h: number) {
   }
 
   updatePlow(h);
+  updateOrders(h);
 
   // Snowmen being built dig their snow out of the pile, a little each frame, leaving a hollow.
   for (const m of snowmen) {
@@ -446,20 +480,20 @@ function update(h: number) {
   if (iceTarget === 0 && iceLevel > 0.03) {
     for (let k = 0; k < 2; k++) {
       const c = icicles[Math.floor(Math.random() * icicles.length)];
-      if (c && Math.random() < h * 6) drips.push({ x: c.x + c.j, y: c.by + icicleLen(c), vy: 40 });
+      if (c && c.w > 0 && Math.random() < h * 6) drips.push({ x: c.x + c.j, y: c.by + icicleLen(c), vy: 40 });
     }
   }
   if (iceLevel === 0 && frostUsed) makeFrost();
   if (iceLevel > 0.3 && Math.random() < h * 3) {
     const c = icicles[Math.floor(Math.random() * icicles.length)];
-    if (c) sparks.push({ x: c.x + c.j, y: c.by + icicleLen(c), vx: 0, vy: 0, age: 0, life: 0.6, c: '#ffffff', r: 2.2, star: true });
+    if (c && c.w > 0) sparks.push({ x: c.x + c.j, y: c.by + icicleLen(c), vx: 0, vy: 0, age: 0, life: 0.6, c: '#ffffff', r: 2.2, star: true });
   }
 }
 
 /** Anything moving right now. When nothing is, the window stops drawing until something changes. */
 function busy() {
   return flakes.length > 0 || bits.length > 0 || balls.length > 0 || debris.some((d) => d.vy !== 0)
-    || puffs.length > 0 || sparks.length > 0 || drips.length > 0 || Boolean(plow || yeti || sleigh) || snowmen.some((m) => m.t < 1.7)
+    || puffs.length > 0 || sparks.length > 0 || drips.length > 0 || Boolean(plow || yeti || sleigh) || orders.length > 0 || snowmen.some((m) => m.t < 1.7)
     || iceLevel !== iceTarget || shakeT > 0 || sliding || ground.dirty || Boolean(ledgeField?.dirty);
 }
 
@@ -684,7 +718,7 @@ function startYeti() {
   let target: Snowman | null = null;
   if (snowmen.length) target = snowmen[Math.floor(Math.random() * snowmen.length)];
   else target = buildBest(W * 0.25, W * 0.75) || buildBest(60, W - 60);
-  if (!target) return; // too little snow for a snowman, so nothing for it to smash
+  if (!target) { orderSnowman(true); return; } // nothing to smash yet
   const dir = target.x < W / 2 ? 1 : -1;
   yeti = { x: dir > 0 ? -50 * S : W + 50 * S, dir, state: 'wait', t: 0, target, walk: 0, arms: 0, hop: 0 };
 }
@@ -1020,8 +1054,8 @@ function wake() {
 function setIsland(next: typeof isl) {
   const moved = !next || !isl || Math.abs(next.y - isl.y) > 2 || Math.abs((next.x0 + next.x1) / 2 - (isl.x0 + isl.x1) / 2) > 4;
   if (moved && isl && cap.length) spill(cap, isl.x0, (x) => islandTop(x), 60);
-  const prev = isl;
   isl = next;
+  hangIcicles();
   if (!next) { cap = new Float32Array(0); return; }
   const n = Math.max(1, Math.round((next.x1 - next.x0) / COL));
   if (n !== cap.length) {
@@ -1029,7 +1063,6 @@ function setIsland(next: typeof isl) {
     const old = cap; cap = new Float32Array(n);
     if (!moved) for (let i = 0; i < n; i++) cap[i] = old.length ? old[Math.min(old.length - 1, Math.floor(i * old.length / n))] : 0;
   }
-  if (!prev || moved) makeIcicles();
 }
 function setLedge(next: typeof ledge) {
   if (ledge && next && Math.abs(ledge.x0 - next.x0) <= 2 && Math.abs(ledge.x1 - next.x1) <= 2 && Math.abs(ledge.y - next.y) <= 2) return;
@@ -1049,7 +1082,8 @@ window.helo.onFestive((msg: FestiveMessage) => {
   switch (msg.type) {
     case 'scene':
       {
-        const gy = clamp(msg.ground, 40, H || msg.ground);
+        groundWant = msg.ground;
+        const gy = groundIn();
         if (gy !== groundY) { groundY = gy; makeGroundLayer(); }
       }
       setIsland(msg.island);
@@ -1075,7 +1109,7 @@ window.helo.onFestive((msg: FestiveMessage) => {
       if (msg.what === 'plow') startPlow();
       else if (msg.what === 'yeti') startYeti();
       else if (msg.what === 'sleigh') startSleigh();
-      else for (let k = 0; k < 12; k++) if (buildSnowman(rand(60, W - 60))) break;
+      else if (!buildBest(60, W - 60)) orderSnowman(false);
       break;
   }
   wake();

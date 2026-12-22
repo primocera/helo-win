@@ -49,7 +49,7 @@ button { font: inherit; color: inherit; }
   transform: translateX(-50%);
   background: var(--black);
   border-radius: 0 0 var(--r) var(--r);
-  transition: width 0.36s var(--spring), height 0.36s var(--spring), border-radius 0.3s ease, opacity 0.15s ease;
+  transition: width 0.36s var(--spring), height 0.36s var(--spring), left 0.36s var(--spring), border-radius 0.3s ease, opacity 0.15s ease;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
 }
 .island.mode-idle { --r: 14px; box-shadow: none; }
@@ -599,6 +599,9 @@ input[type="range"]:disabled::-webkit-slider-runnable-track { background: linear
 .stage.tucked.busy .island::after { display: none; }
 .stage.tucked:not(.busy) .island::after { animation: line-ink 0.35s linear 0.5s forwards; }
 @keyframes line-ink { to { opacity: 0; } }
+/* The line is only 5 px thick: a little room around it to take hold of. */
+.grab-pad { position: absolute; inset: 0 -14px -7px; }
+.edge-bottom .grab-pad { inset: -7px -14px 0; }
 /* Just back from a throw: the overlay's line was already pink, so the island's is too. */
 .stage.tucked.landed .island::after { animation: none; opacity: 0; }
 

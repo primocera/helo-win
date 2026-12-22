@@ -3,7 +3,7 @@
 // stuck to the edge, pops off into Blink as a black ball, flies with the pointer's speed, bounces or splats on the top
 // or bottom of the screen and turns back into the line, which the island then takes over at the same spot.
 // The physics is in shared/fling.ts; the drawing below is the prototype's (site/public/line-flick.html).
-import { FlingBody, SHAPE, capsule, H_STEP, MAX_STEPS, N } from '../../../shared/fling';
+import { FlingBody, SHAPE, capsule, H_STEP, MAX_STEPS, N, flingSpeed } from '../../../shared/fling';
 import type { FlingMessage } from '../../../shared/types';
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -22,7 +22,7 @@ resize();
 let body: FlingBody | null = null;
 let running = false;
 let landed = false;
-let shownSent = false;
+let frames = 0;
 let last = 0, acc = 0;
 
 // Blink's calm face (Blink.tsx and site/lib/blink.ts), on a 40 x 30 box.
@@ -116,13 +116,12 @@ function frame(now: number) {
   while (acc >= H_STEP && n < MAX_STEPS) { body.step(H_STEP); body.stepDrops(H_STEP); acc -= H_STEP; n++; }
   if (n === MAX_STEPS) acc = 0;
   draw();
-  if (!shownSent) {
-    // Drawn once already (this is the next frame): the island can hide its own line now.
-    shownSent = true;
-    window.helo.flingReport({ type: 'shown' });
-  }
-  if (!landed && body.settled() && (body.dock.edge === 'top' || body.dock.edge === 'bottom')) {
+  // The first frame is on the screen by the second: the island can hide its own line now.
+  if (++frames === 2) window.helo.flingReport({ type: 'shown' });
+  checkOver();
+  if (!landed && frames > 2 && body.settled() && (body.dock.edge === 'top' || body.dock.edge === 'bottom')) {
     landed = true;
+    over = false; // main takes the pointer away from this window as the island comes back
     window.helo.flingReport({ type: 'landed', edge: body.dock.edge, x: body.dock.pos, line: body.dockShape === SHAPE.line });
   }
   requestAnimationFrame(frame);
@@ -150,7 +149,10 @@ function start(msg: Extract<FlingMessage, { type: 'start' }>) {
   origin = msg.origin;
   body = b;
   landed = false;
-  shownSent = false;
+  frames = 0;
+  over = false;
+  held = null;
+  pointer = null;
   released = false;
   acc = 0;
   last = performance.now();
@@ -170,15 +172,55 @@ function up(m: { x: number; y: number; vx: number; vy: number }) {
   released = true;
   body.move(m.x + origin.x, m.y + origin.y);
   body.release(m.vx, m.vy);
+  pointer = { x: m.x + origin.x, y: m.y + origin.y };
 }
+
+// Catching it: as in the prototype it can be taken hold of again at any time, in flight or just landed. Once let go,
+// this window sees the pointer pass (forwarded, without taking it); main lets it take the pointer while it is on the ball.
+let pointer: { x: number; y: number } | null = null;
+let over = false;
+let held: { id: number; trail: { x: number; y: number; t: number }[] } | null = null;
+
+function checkOver() {
+  if (!body || !released || landed || held) return;
+  const now = pointer !== null && body.hit(pointer.x, pointer.y);
+  if (now === over) return;
+  over = now;
+  window.helo.flingReport({ type: 'over', over });
+}
+canvas.addEventListener('pointerdown', (e) => {
+  if (!body || !released || landed || held || e.button !== 0 || !body.hit(e.clientX, e.clientY)) return;
+  held = { id: e.pointerId, trail: [{ x: e.clientX, y: e.clientY, t: e.timeStamp }] };
+  try { canvas.setPointerCapture(e.pointerId); } catch { /* fine without */ }
+  body.press(e.clientX, e.clientY);
+  window.helo.flingReport({ type: 'caught' });
+});
+canvas.addEventListener('pointermove', (e) => {
+  pointer = { x: e.clientX, y: e.clientY };
+  if (!held || e.pointerId !== held.id) return;
+  held.trail.push({ x: e.clientX, y: e.clientY, t: e.timeStamp });
+  while (held.trail.length > 2 && e.timeStamp - held.trail[0].t > 90) held.trail.shift();
+  body?.move(e.clientX, e.clientY);
+});
+function letGo(e: PointerEvent) {
+  if (!held || e.pointerId !== held.id) return;
+  const v = flingSpeed(held.trail, e.timeStamp);
+  held = null;
+  body?.release(v.vx, v.vy);
+  window.helo.flingReport({ type: 'thrown' });
+}
+canvas.addEventListener('pointerup', letGo);
+canvas.addEventListener('pointercancel', letGo);
+canvas.addEventListener('lostpointercapture', letGo);
 
 window.helo.onFling((msg) => {
   if (msg.type === 'start') start(msg);
   else if (msg.type === 'move') {
     if (body && !released) body.move(msg.x + origin.x, msg.y + origin.y);
-    else if (!body) early = { ...early, move: { x: msg.x, y: msg.y }, at: performance.now() };
+    else early = { ...early, move: { x: msg.x, y: msg.y }, at: performance.now() };
   } else if (msg.type === 'up') {
-    if (body) up(msg);
+    // Still showing the last throw: this one's start is on its way.
+    if (body && !released) up(msg);
     else early = { ...early, up: msg, at: performance.now() };
   } else if (msg.type === 'clear') {
     // The island shows the line again: clear the canvas, so the hidden window has nothing left on it next time.

@@ -2,7 +2,7 @@
 // steeper than the angle of repose without losing snow, and the bulldozer and the snowmen take real
 // snow out of them (and nothing is made up or lost on the way).
 import { test, expect } from 'vitest';
-import { SnowField, driftProfile } from '../src/renderer/src/festive/snowfield';
+import { SnowField, driftProfile, SHOWER } from '../src/renderer/src/festive/snowfield';
 
 const COL = 3;
 const close = (a: number, b: number, eps = 1e-3) => expect(Math.abs(a - b)).toBeLessThan(eps * Math.max(1, Math.abs(b)));
@@ -126,4 +126,13 @@ test('snowfield: smoothing rounds off spikes without losing snow, and not across
   expect(f.h[20]).toBeLessThan(15);
   expect(f.h[19]).toBeGreaterThan(0);
   expect(f.h[39]).toBe(0); // the barrier sits between 39 and 40
+});
+
+test('snow: after the bulldozer, the snow that tumbles down is enough for a snowman', () => {
+  const f = new SnowField(200, 3, 200);
+  f.h.fill(2);
+  for (let k = 0; k < SHOWER.clumps; k++) f.add(300 + SHOWER.spread * (2 * k / (SHOWER.clumps - 1) - 1), SHOWER.each, 4);
+  for (let k = 0; k < 90; k++) f.relax(2.2, 0.5, k % 2 === 1);
+  // The smallest snowman (half size) needs 2 x 250 of snow within its reach (55 px).
+  expect(f.available(300, 55, 2)).toBeGreaterThan(800);
 });

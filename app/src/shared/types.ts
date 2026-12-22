@@ -1,6 +1,7 @@
 // Types shared by the main process, the preload script and the renderer.
 // Everything that crosses IPC is plain JSON data described here.
 
+import type { Anchor } from './place';
 import type { WorkMapState } from './workmap';
 import type { DocFormat } from './convert';
 
@@ -419,7 +420,7 @@ export interface IslandState {
   /** It came back from a throw as the line (pink): the island shows the line a moment, so the handover is seamless. */
   landedLine?: boolean;
   /** Where the island sits now: which way it opens, and whether it is away from the screen edge. */
-  place: { edge: Edge; floating: boolean };
+  place: { edge: Edge; floating: boolean; /** Where the line is in the island's window (not set: its middle). */ anchor?: Anchor };
   /** `season`: it is the festive season (the Winter tab shows). `on`: winter is on the desktop now. */
   festive: { season: boolean; on: boolean; snow: boolean };
 }
@@ -512,6 +513,11 @@ export type FlingMessage =
 export type FlingReport =
   | { type: 'ready' }
   | { type: 'shown' }
+  /** Let go: whether the pointer is on the ball, so the overlay should take it. */
+  | { type: 'over'; over: boolean }
+  /** Caught in flight, and let go again. */
+  | { type: 'caught' }
+  | { type: 'thrown' }
   | { type: 'landed'; edge: 'top' | 'bottom'; x: number; line: boolean };
 
 export type FestiveMessage =

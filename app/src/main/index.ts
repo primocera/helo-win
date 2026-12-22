@@ -32,7 +32,8 @@ import { runSmoke, runSelfTest } from './smoke';
 import { DownloadWatcher, SteamWatcher, ScreenshotWatcher } from './finished-watch';
 import { BusyIdleDetector } from './finished';
 import { listStartupApps, setStartupApp } from './startup-apps';
-import { faceOnly, windowUnder } from '../shared/face';
+import { faceOnly, windowUnder, type Box } from '../shared/face';
+import { FULL_WIDTH, COMPACT_WIDTH, anchorAt, clampAlongEdge, windowLeft } from '../shared/place';
 import { ChangeTracker, changeText } from './changes';
 import { BannerQueue } from './banners';
 import { LogFile, diagnosticsText, redact } from './logfile';
@@ -91,7 +92,7 @@ const CURSOR_HOOKS = path.join(CURSOR_DIR, 'hooks.json');
 // The window is only as big as it needs to be: transparent windows on Windows
 // repaint all of their pixels on every animation frame.
 // Full fits the widest panel (the work map, 820) with the face beside it.
-const SIZES = { full: { width: 940, height: 520 }, compact: { width: 600, height: 84 } } as const;
+const SIZES = { full: { width: FULL_WIDTH, height: 520 }, compact: { width: COMPACT_WIDTH, height: 84 } } as const;
 /** Height of the idle island. */
 const PILL = 34;
 /** Dragged this close to the top or bottom of the screen, the island attaches to it. */
@@ -670,7 +671,8 @@ function targetDisplay() {
 
 /**
  * Where the pill is on the screen: its middle (x) and its top (y), which way the island opens from there, and
- * whether it is away from the top and bottom of the screen. It always stays where the whole panel fits.
+ * whether it is away from the top and bottom of the screen. The line can lie anywhere along an edge; near a side the
+ * window is laid against that side, so the whole panel fits (shared/place.ts).
  */
 function islandSpot() {
   const d = targetDisplay();
@@ -680,8 +682,7 @@ function islandSpot() {
     const top = settings.display.edge === 'top';
     return { x: d.bounds.x + d.bounds.width / 2, y: top ? d.bounds.y : lowest, top, floating: false };
   }
-  const half = Math.min(SIZES.full.width, d.bounds.width) / 2;
-  const x = Math.min(Math.max(d.bounds.x + pos.x, d.bounds.x + half), d.bounds.x + d.bounds.width - half);
+  const x = d.bounds.x + clampAlongEdge(pos.x, d.bounds.width);
   let y = Math.min(Math.max(d.bounds.y + pos.y, d.bounds.y), lowest);
   if (y - d.bounds.y <= SNAP) y = d.bounds.y;
   else if (lowest - y <= SNAP) y = lowest;
@@ -691,18 +692,22 @@ function islandSpot() {
 }
 
 function placeIsland() {
-  if (!island || island.isDestroyed()) return;
+  // Never during a throw: the page sends the pointer in its own pixels, so moving its window would move the ball.
+  // (The end of the throw places it.)
+  if (!island || island.isDestroyed() || throwing) return;
   const spot = islandSpot();
+  const d = targetDisplay().bounds;
   const { width, height } = SIZES[smokeDir ? 'full' : islandSize];
   island.setBounds({
-    x: Math.round(spot.x - width / 2),
+    x: Math.round(d.x + windowLeft(spot.x - d.x, d.width, width)),
     y: Math.round(spot.top ? spot.y : spot.y + PILL - height),
     width,
     height,
   });
   const edge = spot.top ? 'top' : 'bottom';
   // Screenshots set the place themselves.
-  if (!smokeDir && (state.place.edge !== edge || state.place.floating !== spot.floating)) push({ place: { edge, floating: spot.floating } });
+  const place = { edge, floating: spot.floating, anchor: anchorAt(spot.x - d.x, d.width) } as const;
+  if (!smokeDir && JSON.stringify(state.place) !== JSON.stringify(place)) push({ place });
 }
 
 function saveDisplay(patch: Partial<Settings['display']>) {
@@ -732,6 +737,8 @@ let flingQueued: FlingMessage | null = null;
 let flingOrigin = { x: 0, y: 0 };
 /** Counts throws, so a late timer from one throw never acts on the next. */
 let flingTurn = 0;
+/** The panel closed as the island was picked up by it: the keyboard goes back once the throw is over. */
+let focusAfterThrow = false;
 
 function sendFling(msg: FlingMessage) {
   if (flingWin && !flingWin.isDestroyed() && flingReady) flingWin.webContents.send('fling', msg);
@@ -785,8 +792,7 @@ function createFling() {
 /** The overlay's room: the whole display, with the island's bottom edge above the taskbar (as islandSpot puts it). */
 function flingBounds(d: Electron.Display) {
   const W = d.bounds.width, H = d.bounds.height;
-  const half = Math.min(SIZES.full.width, W) / 2;
-  return { W, H, minX: 0, maxX: W, minY: 0, maxY: d.workArea.y + d.workArea.height - d.bounds.y, alongMin: half, alongMax: W - half };
+  return { W, H, minX: 0, maxX: W, minY: 0, maxY: d.workArea.y + d.workArea.height - d.bounds.y, alongMin: clampAlongEdge(0, W), alongMax: clampAlongEdge(W, W) };
 }
 
 function startFling(m: Extract<FlingInput, { type: 'start' }>) {
@@ -815,9 +821,13 @@ function startFling(m: Extract<FlingInput, { type: 'start' }>) {
   else flingQueued = msg;
   win.showInactive();
   win.setIgnoreMouseEvents(true);
-  // Both are always on top; the one raised last is above, and that must be the island (above the winter overlay too).
-  win.moveTop();
-  island.moveTop();
+  raiseIsland();
+}
+
+/** All of these are always on top, and the one raised last is above: the winter overlay, then the throw, then the island. */
+function raiseIsland() {
+  if (throwing && flingWin && !flingWin.isDestroyed()) flingWin.moveTop();
+  if (island && !island.isDestroyed() && island.isVisible()) island.moveTop();
 }
 
 /** A move that could not go straight from the island page to the overlay (no direct line yet). */
@@ -829,25 +839,43 @@ function moveFling(x: number, y: number) {
 
 /** Let go. `direct`: the overlay already has it from the island page; main only keeps watch. */
 function releaseFling(x: number, y: number, vx: number, vy: number, direct: boolean) {
-  if (!throwing) return;
+  if (!throwing || !island || island.isDestroyed()) return;
+  // The hidden island must not take clicks (or open) while the ball flies.
+  hoverOn = false;
+  island.setIgnoreMouseEvents(true, { forward: true });
   if (!app.isPackaged) log(`throw: ${Math.round(Math.hypot(vx, vy))} px/s`);
-  const turn = flingTurn;
   if (flingQueued) {
     // The overlay's page never loaded in time: the island stays where it was.
     flingQueued = null;
     throwing = false;
-    push({ flying: false });
+    placeIsland();
+    push({ flying: false, landedLine: false });
     flingWin?.hide();
+    giveFocusBack();
     return;
   }
   if (!direct) sendFling({ type: 'up', x, y, vx, vy });
-  // Safety net: should the overlay never report back, the island comes back where it was.
+  // Its own moves tell the overlay when the pointer is on the ball, so it can be caught again.
+  flingWin?.setIgnoreMouseEvents(true, { forward: true });
+  watchThrow();
+}
+
+/** Safety net: should the overlay never report back, the island comes back where it was. */
+function watchThrow() {
+  const turn = ++flingTurn;
   setTimeout(() => {
     if (turn !== flingTurn || !throwing) return;
     log('throw: the overlay never landed');
     const spot = islandSpot();
     landFling(spot.top ? 'top' : 'bottom', spot.x - targetDisplay().bounds.x, false);
   }, 15_000);
+}
+
+/** The panel closed as the throw began; only now can the keyboard go back (changing windows ends the pointer's hold). */
+function giveFocusBack() {
+  if (!focusAfterThrow) return;
+  focusAfterThrow = false;
+  if (!panelOpen && !typing) void releaseFocus();
 }
 
 /** Hands the island page and the overlay each one end of a direct line, for the moves and the release. */
@@ -866,9 +894,15 @@ function landFling(edge: 'top' | 'bottom', x: number, line: boolean) {
   const d = targetDisplay();
   const lowest = d.workArea.y + d.workArea.height - PILL - d.bounds.y;
   saveDisplay({ position: { x: Math.round(x), y: edge === 'top' ? 0 : lowest }, edge });
+  flingWin?.setIgnoreMouseEvents(true);
   placeIsland();
+  // Whether a window lies under its new place, before it shows: otherwise it would turn into the pill and back.
+  updateWindowAhead();
+  applyTucked();
   push({ flying: false, landedLine: line });
-  if (island && !island.isDestroyed()) island.moveTop();
+  raiseIsland();
+  applyFullscreen();
+  giveFocusBack();
   const turn = flingTurn;
   // The overlay keeps drawing the same line under the island until the island has painted its own.
   setTimeout(() => {
@@ -1020,6 +1054,9 @@ async function setPanelOpen(open: boolean) {
     if (helper?.status === 'running') {
       helper.request<number>('foreground-window').then((h) => { if (!island?.isFocused()) previousForeground = Number(h) || 0; }).catch(() => {});
     }
+  } else if (throwing) {
+    focusAfterThrow = true;
+    return;
   } else if (!typing) {
     await releaseFocus();
   }
@@ -1875,6 +1912,7 @@ function registerIpc() {
     connectFling();
   });
   on('island:hover', isIsland, (_e, v) => {
+    if (throwing) return; // the throw decides who has the pointer
     hoverOn = v === true;
     if (island && !island.isDestroyed() && !smokeDir) island.setIgnoreMouseEvents(!hoverOn, { forward: true });
   });
@@ -1891,7 +1929,7 @@ function registerIpc() {
     else if (m.type === 'up') releaseFling(m.x, m.y, num(m.vx) ? m.vx : 0, num(m.vy) ? m.vy : 0, direct === true);
   });
   on('fling:report', isFling, (_e, v) => {
-    const m = v as { type?: unknown; edge?: unknown; x?: unknown; line?: unknown } | null;
+    const m = v as { type?: unknown; edge?: unknown; x?: unknown; line?: unknown; over?: unknown } | null;
     if (!m) return;
     if (m.type === 'ready') {
       flingReady = true;
@@ -1901,7 +1939,20 @@ function registerIpc() {
         flingQueued = null;
       }
     } else if (m.type === 'shown') {
-      if (throwing) push({ flying: true });
+      if (throwing) {
+        push({ flying: true });
+        sendFestiveScene();
+      }
+    } else if (m.type === 'over') {
+      // The pointer is on the flying ball (or the line it just became): the overlay takes it, so it can be caught.
+      if (throwing && flingWin) {
+        if (m.over === true) flingWin.setIgnoreMouseEvents(false);
+        else flingWin.setIgnoreMouseEvents(true, { forward: true });
+      }
+    } else if (m.type === 'caught') {
+      flingTurn++; // held again: no hurry to land
+    } else if (m.type === 'thrown') {
+      if (throwing) watchThrow();
     } else if (m.type === 'landed' && (m.edge === 'top' || m.edge === 'bottom') && typeof m.x === 'number' && Number.isFinite(m.x)) {
       landFling(m.edge, m.x, m.line === true);
     }
@@ -2235,16 +2286,37 @@ function applyFaceOnly() {
 
 /** The window in front lies under the closed island: while idle the island is a thin line. */
 let windowAhead = false;
+/** The window in front and its monitor, from the last poll. Null: none, or on another display. */
+let front: { win: Box; monitor: Box } | null = null;
+
+function updateWindowAhead() {
+  const d = targetDisplay().bounds;
+  windowAhead = front !== null && windowUnder(front.win, front.monitor, pillBox(), { left: d.x, top: d.y, right: d.x + d.width, bottom: d.y + d.height });
+}
+
+/** The helper gives monitors in Windows' pixels; Electron's own differ on a second display with scaling. */
+function isOurMonitor(left: number, top: number, d: Electron.Rectangle) {
+  if (left === d.x && top === d.y) return true;
+  const p = screen.dipToScreenRect(null, d);
+  return Math.abs(left - p.x) <= 2 && Math.abs(top - p.y) <= 2;
+}
 
 function applyTucked() {
+  if (throwing) return; // decided where it lands
   const next = settings.display.tuck && windowAhead;
   if (next !== state.tucked) push({ tucked: next });
+}
+
+/** The middle of the closed island on the screen (beside a side of the screen the pill moves in to fit). */
+function pillMiddle() {
+  const d = targetDisplay().bounds;
+  return Math.min(Math.max(islandSpot().x, d.x + 180), d.x + d.width - 180);
 }
 
 /** Where the closed island (the pill and the face) is on the screen. */
 function pillBox() {
   const b = island && !island.isDestroyed() ? island.getBounds() : { x: 0, y: 0, width: 0, height: 0 };
-  const mid = b.x + b.width / 2;
+  const mid = pillMiddle();
   const top = state.place.edge === 'top';
   return { left: mid - 180, right: mid + 180, top: top ? b.y : b.y + b.height - 36, bottom: top ? b.y + 36 : b.y + b.height };
 }
@@ -2274,11 +2346,13 @@ function applyFullscreen() {
   const aside = Date.now() < asideUntil;
   // A waiting Allow/Deny card is worth showing even over a game, and even when asked to step aside.
   const hide = pending.size === 0 && (aside || (fullscreenAhead && settings.display.hideInFullscreen && !panelOpen));
-  if (hide && island.isVisible()) island.hide();
+  if (hide && island.isVisible()) {
+    if (!throwing) island.hide(); // it holds the pointer
+  }
   else if (!hide && !island.isVisible()) {
     island.showInactive();
     // The winter overlay is always on top too: the island goes back above it.
-    if (festiveWin && !festiveWin.isDestroyed()) island.moveTop();
+    if (festiveWin && !festiveWin.isDestroyed()) raiseIsland();
   }
   applyFestiveRun();
 }
@@ -2293,21 +2367,17 @@ async function pollForeground() {
     if (name && !/^(electron|helo)$/i.test(name)) {
       foregroundApp = name;
       const d = targetDisplay().bounds;
-      fullscreenAhead = full === '1' && Number(left) === d.x && Number(top) === d.y;
+      fullscreenAhead = full === '1' && isOurMonitor(Number(left), Number(top), d);
       // The winter overlay pauses for a fullscreen app or game even when the island is set to stay.
       festiveFullscreen = fullscreenAhead;
       // The desktop and the taskbar send no place, and nothing of theirs is under the island.
       const [wl, wt, wr, wb, ml, mt, mr, mb] = rect.map(Number);
-      windowAhead = rect.length === 8 && ml === d.x && mt === d.y && windowUnder(
-        { left: wl, top: wt, right: wr, bottom: wb },
-        { left: ml, top: mt, right: mr, bottom: mb },
-        pillBox(),
-        { left: d.x, top: d.y, right: d.x + d.width, bottom: d.y + d.height },
-      );
-      // Snow settles on the top edge of the window in front (when it is on the island's display).
-      festiveLedge = rect.length === 8 && ml === d.x && mt === d.y
-        ? windowLedge({ left: wl, top: wt, right: wr, bottom: wb }, { left: ml, top: mt, right: mr, bottom: mb }, d)
+      front = rect.length === 8 && isOurMonitor(ml, mt, d)
+        ? { win: { left: wl, top: wt, right: wr, bottom: wb }, monitor: { left: ml, top: mt, right: mr, bottom: mb } }
         : null;
+      updateWindowAhead();
+      // Snow settles on the top edge of the window in front (when it is on the island's display).
+      festiveLedge = front ? windowLedge(front.win, front.monitor, d) : null;
     }
     sendFestiveScene();
     applyFullscreen();
@@ -2323,7 +2393,7 @@ function sendCursor() {
   const p = screen.getCursorScreenPoint();
   const b = island.getBounds();
   const top = state.place.edge === 'top';
-  const cx = b.x + b.width / 2 - (state.faceOnly ? 0 : settings.display.joined ? 120 : 130);
+  const cx = pillMiddle() - (state.faceOnly ? 0 : settings.display.joined ? 120 : 130);
   const cy = top ? b.y + 16 : b.y + b.height - 16;
   const x = Math.max(-1, Math.min(1, (p.x - cx) / 400));
   const y = Math.max(-1, Math.min(1, (p.y - cy) / 300));
@@ -2452,8 +2522,7 @@ function applyFestiveRun(force = false) {
   if (run) {
     festiveWin.showInactive();
     festiveWin.setIgnoreMouseEvents(true);
-    // Both are always on top; the one raised last is above, and that must be the island.
-    if (island && !island.isDestroyed() && island.isVisible()) island.moveTop();
+    raiseIsland();
   } else {
     festiveWin.hide();
   }
@@ -2464,7 +2533,8 @@ function sendFestiveScene() {
   if (!festiveWin || festiveWin.isDestroyed() || !festiveReady) return;
   const d = targetDisplay();
   let pill: { x0: number; x1: number; y: number; h: number } | null = null;
-  if (pillRect && island && !island.isDestroyed() && island.isVisible() && pillRect.width > 4) {
+  // While it is thrown there is nothing there for snow to lie on.
+  if (pillRect && !state.flying && island && !island.isDestroyed() && island.isVisible() && pillRect.width > 4) {
     const b = island.getBounds();
     const x0 = b.x + pillRect.x - d.bounds.x;
     const y = b.y + pillRect.y - d.bounds.y;
@@ -2511,7 +2581,8 @@ function festiveTick(now: number, ticks: number) {
   if (ticks % 60 === 1) syncFestive(); // the season starts and ends at midnight
   if (!festiveActive()) return;
   const date = new Date(now);
-  if (ticks >= 5 && islandReady && shouldAnnounce(settings.festive.seenYear, date)) {
+  // It is shown once a season, so only when it can be seen.
+  if (ticks >= 5 && islandReady && island?.isVisible() && !screenLocked && !throwing && shouldAnnounce(settings.festive.seenYear, date)) {
     settings = updateSettings(settings, { festive: { seenYear: seasonYear(date) } });
     writeJson(userFile('settings.json'), settings);
     push({ settings });
