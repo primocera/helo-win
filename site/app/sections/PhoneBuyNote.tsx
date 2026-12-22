@@ -31,7 +31,7 @@ export default function PhoneBuyNote({ dark = false }: { dark?: boolean }) {
   return (
     <>
       <p className={`${styles.note} ${dark ? styles.dark : ""}`}>
-        Buy on your phone, install on your PC: the download link and license key arrive by email.
+        Buy on your phone, install on your PC: Polar emails you a link to the download and your license key.
       </p>
       <a className={styles.send} href={mail} onClick={send}>
         Or send the link to your PC ›

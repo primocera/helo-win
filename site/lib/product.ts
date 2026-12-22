@@ -79,7 +79,7 @@ export const utilities: Feature[] = [
 export const faq: { q: string; a: string }[] = [
   {
     q: `How do I get ${product.name}?`,
-    a: `Buy once for ${product.price}. The download link and your license key arrive by email: open ${product.name}, paste the key, and that's it. One key works on up to ${product.maxPcs} PCs.`,
+    a: `Buy once for ${product.price}. You get the download and your license key right after paying, and a link to both by email: open ${product.name}, paste the key, and that's it. One key works on up to ${product.maxPcs} PCs.`,
   },
   {
     q: "Is it a subscription?",

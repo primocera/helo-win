@@ -6,7 +6,7 @@ Finding IDs (S1, R2, ...) point to `audit/`. Tick a box when the item is built a
 ## Needs you (I cannot do these)
 
 - [ ] **Final name.** "Helo" and "Blink" are placeholders. The name is in the app ID, the data folder, the hook paths and the backup files (R8).
-- [ ] **Lemon Squeezy product.** Then set `buyUrl`, `storeId`, `productId` in `app/src/main/config.ts` and `buyUrl` in `site/lib/product.ts` (R1).
+- [ ] **Polar product** ($9.99 one-time, a License Keys benefit with Limit Activations 3, a File Downloads benefit with the installer). Then set `buyUrl`, `organizationId`, `benefitId` in `app/src/main/config.ts` and `buyUrl` in `site/lib/product.ts` (R1).
 - [ ] **Support email address** for the site footer, privacy page and terms.
 - [ ] **Terms: seller name, refund rule, governing law.** The page is drafted once these are known.
 - [ ] **Where the installer is hosted** (the site has no download; the trial needs one).
@@ -29,7 +29,7 @@ Finding IDs (S1, R2, ...) point to `audit/`. Tick a box when the item is built a
   - Documents convert to HTML and PDF only. Nothing is written as Word.
   - Two new dependencies: `marked` (Markdown) and `mammoth` (Word files).
 - [ ] **Try dictation with a microphone**, both ways: Windows' own, and Whisper with a Groq key (make one free at console.groq.com, paste it in Settings, Features, Dictation). Neither a microphone nor a key was available here.
-- [ ] **Check the site's phone note is true once the shop is set up:** "the download link and license key arrive by email" (Lemon Squeezy's receipt email must carry both). The end card also says "Coming soon for Mac", as you asked.
+- [ ] **Check the site's phone note is true once the shop is set up:** "Polar emails you a link to the download and your license key" (keep Polar's order emails on). The end card also says "Coming soon for Mac", as you asked.
 - [ ] **Camera check before a meeting:** build it? It would turn the camera on by itself a minute before a meeting, so I would ship it switched off. Not built; there is also no camera on this PC to try it with.
 - [ ] **Install on a clean Windows account** and run the release checklist (R6).
 - [ ] **Film, testimonials** for the site.

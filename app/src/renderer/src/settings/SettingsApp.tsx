@@ -629,7 +629,7 @@ function License({ info, setInfo }: { info: SettingsInfo; setInfo: (i: SettingsI
           </Row>
         </Group>
       ) : (
-        <Group title="License key" note="Your license key arrives by email after you buy.">
+        <Group title="License key" note="After you buy, Polar shows your license key and emails you a link to it.">
           <div className="ics">
             <input
               className="mono"

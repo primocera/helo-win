@@ -74,8 +74,8 @@ export default function PrivacyPage() {
       <h2>What {n} sends</h2>
       <ul>
         <li>
-          <strong>License check.</strong> When you activate a key, {n} sends the key and your PC&apos;s name to Lemon
-          Squeezy, the store. It checks the key again when it starts, once a week has passed since the last check.
+          <strong>License check.</strong> When you activate a key, {n} sends the key and your PC&apos;s name to
+          Polar, the store. It checks the key again when it starts, once a week has passed since the last check.
         </li>
         <li>
           <strong>Lyrics, if you turn them on.</strong> They are off at first. When on, each song&apos;s title and
@@ -96,8 +96,8 @@ export default function PrivacyPage() {
 
       <h2>Buying</h2>
       <p>
-        Payment is handled by Lemon Squeezy. They receive your payment details and email address and send you the
-        license key. {n} never sees your payment details.
+        Payment is handled by Polar, who sells it to you. They receive your payment details and email address and give
+        you the license key. {n} never sees your payment details.
       </p>
 
       <h2>This website</h2>

@@ -1,5 +1,5 @@
 // What the app keeps and what it sends, as the code does it today (see audit/01-security-and-trust.md, S12 to S14):
-// - license check: app/src/main/license.ts (api.lemonsqueezy.com, on activation and at start once 7 days have passed)
+// - license check: app/src/main/license.ts (api.polar.sh, on activation and at start once 7 days have passed)
 // - lyrics: app/src/main/lyrics.ts (lrclib.net, title, artist, album and length; off by default in settings.ts)
 // - calendar: app/src/main/calendar.ts (the address you paste, every 15 minutes from the tick in index.ts)
 // - the agent bridge: app/src/main/bridge.ts (127.0.0.1 only)

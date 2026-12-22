@@ -289,14 +289,16 @@ test('hooks: Codex hooks.json gets curl command hooks and keeps other hooks', ()
   expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(original);
 });
 
+const POLAR = { organizationId: 'org-1', benefitId: 'ben-1' };
 function fakeStore(responses: Record<string, unknown>) {
   const calls: { action: string; params: Record<string, string> }[] = [];
   const fetchImpl = async (url: string, init: { body: string }) => {
     const action = url.split('/').pop()!;
-    calls.push({ action, params: Object.fromEntries(new URLSearchParams(init.body)) });
+    calls.push({ action, params: JSON.parse(init.body) });
     const response = responses[action];
     if (response instanceof Error) throw response;
-    return { json: async () => response };
+    const { status = 200, ...body } = response as { status?: number };
+    return { status, json: async () => body };
   };
   return { calls, fetchImpl };
 }
@@ -313,27 +315,27 @@ test('license: trial counts down and then expires', () => {
 
 test('license: activation is saved and survives a restart', async () => {
   const file = path.join(tmp(), 'l.json');
-  const store = fakeStore({ activate: { activated: true, instance: { id: 'inst-1' }, meta: { store_id: 1, product_id: 2 } } });
-  const license = createLicense({ file, store: { storeId: 1, productId: 2 }, fetchImpl: store.fetchImpl });
+  const store = fakeStore({ activate: { id: 'act-1', license_key: { benefit_id: 'ben-1' } } });
+  const license = createLicense({ file, store: POLAR, fetchImpl: store.fetchImpl });
   await license.activate('  KEY-1  ');
-  expect(store.calls[0].params.license_key).toBe('KEY-1');
+  expect(store.calls[0].params).toMatchObject({ key: 'KEY-1', organization_id: 'org-1' });
   expect(license.status()).toEqual({ state: 'licensed' });
   expect(createLicense({ file, fetchImpl: store.fetchImpl }).status()).toEqual({ state: 'licensed' });
 });
 
 test('license: shows the store error, e.g. when all 3 PCs are used', async () => {
-  const store = fakeStore({ activate: { activated: false, error: 'This license key has reached the activation limit.' } });
-  const license = createLicense({ file: path.join(tmp(), 'l.json'), fetchImpl: store.fetchImpl });
+  const store = fakeStore({ activate: { status: 403, error: 'NotPermitted', detail: 'License key activation limit already reached' } });
+  const license = createLicense({ file: path.join(tmp(), 'l.json'), store: POLAR, fetchImpl: store.fetchImpl });
   await expect(license.activate('KEY')).rejects.toThrow(/activation limit/);
   expect(license.status().state).toBe('trial');
 });
 
 test('license: a key from another product is refused and its activation released', async () => {
   const store = fakeStore({
-    activate: { activated: true, instance: { id: 'inst-9' }, meta: { store_id: 1, product_id: 999 } },
-    deactivate: { deactivated: true },
+    activate: { id: 'act-9', license_key: { benefit_id: 'ben-other' } },
+    deactivate: { status: 204 },
   });
-  const license = createLicense({ file: path.join(tmp(), 'l.json'), store: { storeId: 1, productId: 2 }, fetchImpl: store.fetchImpl });
+  const license = createLicense({ file: path.join(tmp(), 'l.json'), store: POLAR, fetchImpl: store.fetchImpl });
   await expect(license.activate('KEY')).rejects.toThrow(/different product/);
   expect(store.calls.map((c) => c.action)).toEqual(['activate', 'deactivate']);
   expect(license.status().state).toBe('trial');
@@ -342,14 +344,14 @@ test('license: a key from another product is refused and its activation released
 test('license: revalidation removes a revoked key but tolerates being offline', async () => {
   let now = 0;
   const file = path.join(tmp(), 'l.json');
-  const responses: Record<string, unknown> = { activate: { activated: true, instance: { id: 'i' }, meta: {} }, validate: new Error('offline') };
+  const responses: Record<string, unknown> = { activate: { id: 'i', license_key: { benefit_id: 'ben-1' } }, validate: new Error('offline') };
   const store = fakeStore(responses);
-  const license = createLicense({ file, fetchImpl: store.fetchImpl, now: () => now });
+  const license = createLicense({ file, store: POLAR, fetchImpl: store.fetchImpl, now: () => now });
   await license.activate('KEY');
   now += 8 * 86_400_000;
   await license.revalidate();
   expect(license.status().state).toBe('licensed');
-  responses.validate = { valid: false };
+  responses.validate = { status: 404, error: 'ResourceNotFound', detail: 'Not found' };
   await license.revalidate();
   expect(license.status().state).not.toBe('licensed');
 });

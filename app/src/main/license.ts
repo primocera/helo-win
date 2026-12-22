@@ -1,6 +1,10 @@
-// One-time purchase licensing through the Lemon Squeezy License API.
-// The buyer gets a key by email and pastes it here. The number of PCs per
-// key (3) is the "activation limit" set on the product in Lemon Squeezy.
+// One-time purchase licensing through Polar's license keys (the customer portal endpoints, made for apps on people's
+// PCs: they need no access token, so none is in the app).
+// The buyer gets a key from Polar after paying and pastes it here. The number of PCs per key (3) is "Limit Activations"
+// on the License Keys benefit in Polar; it must be on, or Polar refuses to activate.
+//
+// No Polar-Version header is sent, on purpose: Polar removes each version after about six months and then answers 404
+// to everything, and an installed copy lives longer than that.
 //
 // On disk: with a codec (Windows data protection in the app) the trial start, key and
 // activation are in `license.bin`, which cannot be edited by hand or copied to another
@@ -10,13 +14,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import type { LicenseStatus } from '../shared/types';
 
-const API = 'https://api.lemonsqueezy.com/v1/licenses';
+const API = 'https://api.polar.sh/v1/customer-portal/license-keys';
 const DAY = 86_400_000;
 const REVALIDATE_AFTER = 7 * DAY;
 /** How long a call to the license server may take. */
 export const LICENSE_TIMEOUT_MS = 10_000;
 
-type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{ json(): Promise<unknown> }>;
+type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{ status: number; json(): Promise<unknown> }>;
 
 /** Encrypts and decrypts the license file (Electron's safeStorage in the app). */
 export interface LicenseCodec {
@@ -27,22 +31,39 @@ export interface LicenseCodec {
 interface LicenseData {
   firstRunAt: number;
   key?: string;
+  /** Polar's activation id for this PC. */
   instanceId?: string;
   validatedAt?: number;
 }
 
 interface StoreIds {
-  storeId?: number | null;
-  productId?: number | null;
+  /** Whose keys are accepted. Without it no key can be activated. */
+  organizationId?: string | null;
+  /** The product's License Keys benefit: keys for the seller's other products are refused. */
+  benefitId?: string | null;
 }
 
-interface LsResponse {
-  activated?: boolean;
-  deactivated?: boolean;
-  valid?: boolean;
-  error?: string;
-  instance?: { id: string };
-  meta?: { store_id?: number; product_id?: number };
+interface PolarAnswer {
+  status: number;
+  body: {
+    /** On an error: its kind, e.g. "ResourceNotFound" or "NotPermitted", and a sentence (or a list, for a malformed request). */
+    error?: string;
+    detail?: unknown;
+    /** On an activation. */
+    id?: string;
+    license_key?: { benefit_id?: string };
+  };
+}
+
+/** Polar says the key (or this PC's activation) is not there or no longer counts. Any other 404 is not about the key. */
+const notFound = (r: PolarAnswer) => r.status === 404 && r.body.error === 'ResourceNotFound';
+const UNREADABLE = 'The license server sent an answer that could not be read. Try again in a few minutes.';
+
+function problem(r: PolarAnswer, fallback: string): Error {
+  if (notFound(r)) return new Error('This license key was not found. Check that you copied all of it.');
+  if (r.status === 429) return new Error('Too many tries. Wait a minute and try again.');
+  if (r.status >= 500) return new Error('The license server is having trouble. Try again in a few minutes.');
+  return new Error(r.status === 403 && typeof r.body.detail === 'string' && r.body.detail ? r.body.detail : fallback);
 }
 
 export interface License {
@@ -104,13 +125,13 @@ export function createLicense({
     } catch { /* a read-only or full disk: the license still works for this run */ }
   }
 
-  async function post(action: string, params: Record<string, string>): Promise<LsResponse> {
-    let res: { json(): Promise<unknown> };
+  async function post(action: string, params: Record<string, string>): Promise<PolarAnswer> {
+    let res: { status: number; json(): Promise<unknown> };
     try {
       res = await fetchImpl(`${API}/${action}`, {
         method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams(params).toString(),
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...params, organization_id: store.organizationId }),
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
@@ -119,20 +140,16 @@ export function createLicense({
         ? 'The license server did not answer in time. Check your connection and try again.'
         : 'Could not reach the license server. Check your connection and try again.');
     }
+    if (res.status === 204) return { status: 204, body: {} };
     let json: unknown;
     try {
       json = await res.json();
     } catch {
       // An error page instead of an answer (a proxy, a captive portal, the store being down).
-      throw new Error('The license server sent an answer that could not be read. Try again in a few minutes.');
+      throw new Error(UNREADABLE);
     }
-    if (!json || typeof json !== 'object') throw new Error('The license server sent an answer that could not be read. Try again in a few minutes.');
-    return json as LsResponse;
-  }
-
-  function wrongProduct(meta: LsResponse['meta'] = {}) {
-    return (store.storeId != null && meta.store_id !== store.storeId)
-      || (store.productId != null && meta.product_id !== store.productId);
+    if (!json || typeof json !== 'object') throw new Error(UNREADABLE);
+    return { status: res.status, body: json as PolarAnswer['body'] };
   }
 
   function clear() {
@@ -150,31 +167,36 @@ export function createLicense({
     async activate(rawKey) {
       const key = String(rawKey || '').trim();
       if (!key) throw new Error('Enter your license key.');
-      const json = await post('activate', { license_key: key, instance_name: os.hostname() });
-      if (!json.activated || !json.instance) throw new Error(json.error || 'This key could not be activated.');
-      if (wrongProduct(json.meta)) {
+      if (!store.organizationId) throw new Error('License keys cannot be activated yet: the store is not set up.');
+      const res = await post('activate', { key, label: os.hostname() || 'PC' });
+      if (res.status !== 200 || typeof res.body.id !== 'string') throw problem(res, 'This key could not be activated.');
+      const id = res.body.id;
+      if (store.benefitId && res.body.license_key?.benefit_id !== store.benefitId) {
         // Give the activation back; the key belongs to another product.
-        await post('deactivate', { license_key: key, instance_id: json.instance.id }).catch(() => {});
+        await post('deactivate', { key, activation_id: id }).catch(() => {});
         throw new Error('This key is for a different product.');
       }
-      data = { firstRunAt: data.firstRunAt, key, instanceId: json.instance.id, validatedAt: now() };
+      data = { firstRunAt: data.firstRunAt, key, instanceId: id, validatedAt: now() };
       save();
     },
 
     /** Checks the stored key with the server now and then. Offline is fine. */
     async revalidate() {
-      if (!data.key || !data.instanceId) return;
+      if (!data.key || !data.instanceId || !store.organizationId) return;
       if (now() - (data.validatedAt || 0) < REVALIDATE_AFTER) return;
-      let json: LsResponse;
+      let res: PolarAnswer;
       try {
-        json = await post('validate', { license_key: data.key, instance_id: data.instanceId });
+        res = await post('validate', { key: data.key, activation_id: data.instanceId });
       } catch {
         return;
       }
-      if (json.valid === false) {
+      // Refunded, revoked, or this PC was removed in Polar's customer portal.
+      if (notFound(res)) {
         clear();
         return;
       }
+      // Anything else that is not a yes (the store being down, too many calls) is no reason to lock anyone out.
+      if (res.status !== 200) return;
       data.validatedAt = now();
       save();
     },
@@ -182,8 +204,9 @@ export function createLicense({
     /** Frees this PC's slot so the key can be used on another one. */
     async deactivate() {
       if (!data.key || !data.instanceId) return;
-      const json = await post('deactivate', { license_key: data.key, instance_id: data.instanceId });
-      if (!json.deactivated) throw new Error(json.error || 'Could not deactivate this PC.');
+      const res = await post('deactivate', { key: data.key, activation_id: data.instanceId });
+      // Not found: Polar no longer counts this PC, so there is nothing left to free.
+      if (res.status !== 204 && !notFound(res)) throw problem(res, 'Could not deactivate this PC.');
       clear();
     },
   };

@@ -143,7 +143,7 @@ Paste this to start:
 
 ## Waiting on the user
 
-The name, the Lemon Squeezy product (store IDs and buy link), a support email, the terms details (seller name, refund rule, governing law), where the installer is hosted, and a code-signing certificate. The terms page and the download button wait on these. Details, and the choices made for the user in the fourth session, are at the top of `TODO.md`.
+The name, the Polar product (organization and benefit IDs, buy link), a support email, the terms details (seller name, refund rule, governing law), where the installer is hosted, and a code-signing certificate. The terms page and the download button wait on these. Details, and the choices made for the user in the fourth session, are at the top of `TODO.md`.
 
 ## Useful commands
 

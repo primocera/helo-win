@@ -48,7 +48,7 @@ files (they never touch `~/.claude` or `~/.codex`):
 
 ### Layout
 
-- `src/main/` — main process. `index.ts` wires everything; `bridge.ts` (local hook endpoint on 127.0.0.1 with a bearer token), `hooks-install.ts` (Claude Code, Codex, Gemini CLI and Cursor config, with `.helo-backup`), `agent-events.ts` (Gemini CLI and Cursor events turned into Helo's), `workmap.ts` (the work map's board, from hook events), `license.ts` (7-day trial, Lemon Squeezy key), `winhelper.ts` (client for the helper), `finished*.ts`, `clipboard-history.ts`, `shelf.ts`, `timer.ts`, `calendar.ts`, `lyrics.ts`, `system.ts`, `smoke.ts` (test modes), `config.ts` (price, store IDs).
+- `src/main/` — main process. `index.ts` wires everything; `bridge.ts` (local hook endpoint on 127.0.0.1 with a bearer token), `hooks-install.ts` (Claude Code, Codex, Gemini CLI and Cursor config, with `.helo-backup`), `agent-events.ts` (Gemini CLI and Cursor events turned into Helo's), `workmap.ts` (the work map's board, from hook events), `license.ts` (7-day trial, Polar license key), `winhelper.ts` (client for the helper), `finished*.ts`, `clipboard-history.ts`, `shelf.ts`, `timer.ts`, `calendar.ts`, `lyrics.ts`, `system.ts`, `smoke.ts` (test modes), `config.ts` (price, store IDs).
 - `src/preload/index.ts` — the only API the pages get (`window.helo`); context isolation and sandbox on, no Node in pages.
 - `src/renderer/` — React pages: `island.html` (the island) and `settings.html`.
 - `src/shared/` — types and small helpers used on both sides. `shared/map/` is lot-map's code (see its README and LICENSE).
@@ -57,7 +57,7 @@ files (they never touch `~/.claude` or `~/.codex`):
 
 ### Things you need to do
 
-- **Store:** set `buyUrl`, `storeId` and `productId` in `src/main/config.ts` once the Lemon Squeezy product exists (activation limit 3 is set on the product).
+- **Store:** set `buyUrl`, `organizationId` and `benefitId` in `src/main/config.ts` once the Polar product exists (it needs a License Keys benefit with Limit Activations set to 3).
 - **Claude Code:** Settings → AI agents → Connect. This edits `~/.claude/settings.json` (a backup is kept). New sessions pick it up.
 - **Codex CLI:** Connect, then run `/hooks` in Codex once and trust the hooks; Codex skips hooks it has not been told to trust.
 - **Gemini CLI and Cursor:** Connect in Settings. Neither is installed on the development PC, so these two were built from the published hook docs and checked with unit tests and the real hook commands (through `cmd.exe` and PowerShell), not against a live session. Try each once before release.

@@ -1,4 +1,4 @@
-// Product settings. Fill in the store values once the Lemon Squeezy product exists.
+// Product settings. Fill in the store values once the Polar product exists.
 // The app and mascot names live in src/shared/brand.ts.
 import { APP_NAME, MASCOT_NAME } from '../shared/brand';
 
@@ -9,11 +9,12 @@ export const config = {
   trialDays: 7,
   defaultPort: 47615,
   store: {
-    // Checkout page. Buyers get the download link and license key by email.
+    // Checkout page. Polar's checkout link (https://buy.polar.sh/polar_cl_...). Not a secret, nor are the IDs below.
     buyUrl: 'https://example.com/buy',
-    // Set both so keys from other Lemon Squeezy stores are rejected.
-    storeId: null as number | null,
-    productId: null as number | null,
+    // Polar organization ID (its Settings page). Until it is set, no key can be activated.
+    organizationId: null as string | null,
+    // The ID of the product's License Keys benefit, so keys for other products are refused.
+    benefitId: null as string | null,
   },
   // The browser extension's store pages. Until they are set, Settings shows the "Load unpacked" steps.
   extension: {
