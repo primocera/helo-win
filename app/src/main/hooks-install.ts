@@ -9,6 +9,9 @@ import path from 'node:path';
 import { HOOK_PATH, STATUS_PATH } from './bridge';
 import { MAP_EVENTS } from './workmap';
 
+/** Named with .exe on Windows, because `curl` alone is another command in PowerShell. */
+const CURL = process.platform === 'win32' ? 'curl.exe' : 'curl';
+
 type Json = Record<string, unknown>;
 type Hook = Json & { type?: unknown; url?: unknown; command?: unknown; headers?: Json };
 type Group = Json & { hooks?: Hook[] };
@@ -118,7 +121,7 @@ export function hookUrl(port: number): string {
  * line Helo answers with. curl.exe ships with Windows 10 1803+ and Git for Windows.
  */
 export function statusLineCommand({ port, token }: BridgeOpts): string {
-  return `curl.exe -s -m 2 -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" --data-binary "@-" http://127.0.0.1:${port}${STATUS_PATH}`;
+  return `${CURL} -s -m 2 -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" --data-binary "@-" http://127.0.0.1:${port}${STATUS_PATH}`;
 }
 
 function isOurStatusLine(sl: unknown): boolean {
@@ -213,7 +216,7 @@ function isOurCodexHook(hook: Hook): boolean {
 }
 
 export function codexCommand({ port, token }: BridgeOpts, maxSeconds: number): string {
-  return `curl.exe -s -m ${maxSeconds} -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" --data-binary "@-" "http://127.0.0.1:${port}${HOOK_PATH}?agent=codex"`;
+  return `${CURL} -s -m ${maxSeconds} -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" --data-binary "@-" "http://127.0.0.1:${port}${HOOK_PATH}?agent=codex"`;
 }
 
 export function stripCodexHooks(settings: Json): Json {
@@ -256,7 +259,7 @@ export function isCodexInstalled(file: string, opts: BridgeOpts): boolean {
 // same way, but Helo never decides anything for them: it answers at once.
 
 function watchCommand({ port, token }: BridgeOpts, agent: 'gemini' | 'cursor'): string {
-  return `curl.exe -s -m 3 -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" --data-binary "@-" "http://127.0.0.1:${port}${HOOK_PATH}?agent=${agent}"`;
+  return `${CURL} -s -m 3 -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" --data-binary "@-" "http://127.0.0.1:${port}${HOOK_PATH}?agent=${agent}"`;
 }
 
 const matchesBridge = (command: unknown, opts: BridgeOpts) =>

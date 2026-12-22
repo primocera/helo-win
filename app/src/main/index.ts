@@ -95,6 +95,9 @@ const CURSOR_HOOKS = path.join(CURSOR_DIR, 'hooks.json');
 const SIZES = { full: { width: FULL_WIDTH, height: 520 }, compact: { width: COMPACT_WIDTH, height: 84 } } as const;
 /** Height of the idle island. */
 const PILL = 34;
+/** Built on Windows first; see ../MAC.md for what a Mac still needs. */
+const IS_WIN = process.platform === 'win32';
+const IS_MAC = process.platform === 'darwin';
 /** Dragged this close to the top or bottom of the screen, the island attaches to it. */
 const SNAP = 10;
 type IslandSize = keyof typeof SIZES;
@@ -606,7 +609,8 @@ function syncHelperFeatures() {
   if (!helper) return;
   helper.setFeatures({ media: f.media, volume: f.hud, privacy: f.privacy, power: f.battery, clipboard: f.clipboard, brightness: f.hud, notifications: f.notifications, dictationKey: f.dictation ? DICTATION_VK[settings.dictation.key] : 0, dictationMode: f.dictation && settings.dictation.engine === 'whisper' && groqKey() ? 1 : 0 });
   if (!f.dictation && state.dictation) push({ dictation: null });
-  if (wantHelper && helper.status === 'off') helper.start();
+  // The helper is a Windows program. On a Mac what it tells (music, volume, the window in front...) is simply missing.
+  if (IS_WIN && wantHelper && helper.status === 'off') helper.start();
   if (!wantHelper && helper.status !== 'off') helper.stop();
   if (!f.media) push({ media: null, lyrics: null });
   if (!f.privacy) push({ privacy: { microphone: [], camera: [], since: {}, micMuted: null } });
@@ -748,6 +752,7 @@ function sendFling(msg: FlingMessage) {
 function createFling() {
   if (flingWin && !flingWin.isDestroyed()) return flingWin;
   const win = new BrowserWindow({
+    ...MAC_OVERLAY,
     ...targetDisplay().bounds,
     show: false,
     frame: false,
@@ -775,6 +780,7 @@ function createFling() {
   flingReady = false;
   win.setIgnoreMouseEvents(true);
   win.setAlwaysOnTop(true, 'pop-up-menu');
+  onAllSpaces(win);
   lockDown(win.webContents);
   pageUrl('fling', win);
   win.on('closed', () => {
@@ -955,8 +961,17 @@ function lockDown(contents: WebContents) {
 
 const preloadPath = () => path.join(__dirname, '../preload/index.js');
 
+/** On a Mac: a panel, so it never takes the focus, allowed to lie over the menu bar. Nothing on Windows. */
+const MAC_OVERLAY: Electron.BrowserWindowConstructorOptions = IS_MAC ? { type: 'panel', enableLargerThanScreen: true } : {};
+
+/** On a Mac: on every desktop (Space), and over fullscreen apps. */
+function onAllSpaces(win: BrowserWindow) {
+  if (IS_MAC) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+}
+
 function createIsland() {
   island = new BrowserWindow({
+    ...MAC_OVERLAY,
     ...SIZES[smokeDir ? 'full' : 'compact'],
     show: false,
     frame: false,
@@ -983,6 +998,7 @@ function createIsland() {
     },
   });
   island.setAlwaysOnTop(true, 'screen-saver');
+  onAllSpaces(island);
   island.setIgnoreMouseEvents(true, { forward: true });
   lockDown(island.webContents);
   placeIsland();
@@ -2448,6 +2464,7 @@ function syncFestive() {
  */
 function createFestive() {
   const win = new BrowserWindow({
+    ...MAC_OVERLAY,
     ...targetDisplay().bounds,
     show: false,
     frame: false,
@@ -2477,6 +2494,7 @@ function createFestive() {
   festiveShown = false;
   win.setIgnoreMouseEvents(true);
   win.setAlwaysOnTop(true, 'floating');
+  onAllSpaces(win);
   lockDown(win.webContents);
   placeFestive();
   pageUrl('festive', win);
@@ -2688,6 +2706,7 @@ app.whenReady().then(async () => {
     disconnectAll();
     return;
   }
+  if (IS_MAC) app.dock?.hide(); // it lives in the menu bar
   fs.mkdirSync(app.getPath('userData'), { recursive: true });
   const codec = clipCodec();
   license = createLicense({ file: userFile('license.json'), store: config.store, trialDays: config.trialDays, codec });

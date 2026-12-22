@@ -36,3 +36,17 @@ nsis:
   deleteAppDataOnUninstall: false
   # Removes the hooks from the agents' files and asks about the data folder.
   include: resources/uninstall.nsh
+
+# Mac (only on a Mac): npm run dist:mac. See ../MAC.md. Unsigned until there is an Apple Developer certificate.
+mac:
+  category: public.app-category.productivity
+  icon: resources/icon.png
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  extendInfo:
+    # No Dock icon: it lives in the menu bar.
+    LSUIElement: true

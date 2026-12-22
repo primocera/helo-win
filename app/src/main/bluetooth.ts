@@ -31,6 +31,7 @@ export function parseBluetoothBatteries(text: unknown): BluetoothBattery[] {
 
 /** Runs one short-lived PowerShell process. Resolves to [] when there is no Bluetooth or nothing reports a level. */
 export function readBluetoothBatteries(timeoutMs = 30_000): Promise<BluetoothBattery[]> {
+  if (process.platform !== 'win32') return Promise.resolve([]);
   return new Promise((resolve) => {
     execFile(
       'powershell.exe',
