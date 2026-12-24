@@ -187,20 +187,20 @@ export default function OutOfTheWaySection() {
           <li>
             <h3 className={shared.pointTitle}>Clicks go through</h3>
             <p className={shared.pointText}>
-              The line takes no clicks. Switch tabs, or grab the title bar and move the window, right under it.
+              Clicks go through to what is under it. Switch tabs, or grab the title bar and move the window, right under it.
             </p>
           </li>
           <li>
             <h3 className={shared.pointTitle}>There when it matters</h3>
             <p className={shared.pointText}>
-              Black while nothing is happening, your accent colour while an agent works. A banner or a request still
+              Pink while nothing is happening, your accent colour while an agent works. A banner or a request still
               opens the full island.
             </p>
           </li>
           <li>
-            <h3 className={shared.pointTitle}>Half a second away</h3>
+            <h3 className={shared.pointTitle}>A second away</h3>
             <p className={shared.pointText}>
-              Rest the pointer on the line for half a second and the panel opens. It is on from the start; Settings,
+              Rest the pointer on the line for about a second and the panel opens. It is on from the start; Settings,
               General, &ldquo;Shrink to a line over windows&rdquo; turns it off.
             </p>
           </li>

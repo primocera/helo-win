@@ -13,6 +13,7 @@ import { config } from './config';
 import * as hooks from './hooks-install';
 import { createBridge, type HookInput, type PermissionReply } from './bridge';
 import { createLicense, type License } from './license';
+import { findUpdate } from './update';
 import { permissionView, eventBanner, buildAnswers, planRejection, MAX_TYPED, AGENT_LABEL } from './format';
 import { readJson, writeJson, debounced } from './jsonfile';
 import { normalizeSettings, updateSettings, DEFAULT_SETTINGS } from './settings';
@@ -790,6 +791,7 @@ function createFling() {
   });
   win.webContents.on('render-process-gone', () => {
     flingReady = false;
+    dropFling();
     if (!win.isDestroyed()) win.webContents.reload();
   });
   return win;
@@ -864,6 +866,22 @@ function releaseFling(x: number, y: number, vx: number, vy: number, direct: bool
   // Its own moves tell the overlay when the pointer is on the ball, so it can be caught again.
   flingWin?.setIgnoreMouseEvents(true, { forward: true });
   watchThrow();
+}
+
+/** One of the two pages died during a throw: end it, so the overlay lets go of the mouse and the island is back where it was. */
+function dropFling() {
+  if (!throwing) return;
+  log('throw: a page was lost, the island goes back');
+  flingTurn++;
+  flingQueued = null;
+  throwing = false;
+  if (flingWin && !flingWin.isDestroyed()) {
+    flingWin.setIgnoreMouseEvents(true);
+    flingWin.hide();
+  }
+  placeIsland();
+  push({ flying: false, landedLine: false });
+  giveFocusBack();
 }
 
 /** Safety net: should the overlay never report back, the island comes back where it was. */
@@ -1005,6 +1023,7 @@ function createIsland() {
   pageUrl('island', island);
   island.webContents.on('render-process-gone', () => {
     islandReady = false;
+    dropFling();
     island?.webContents.reload();
   });
   setInterval(checkPointerLeft, 150);
@@ -1083,13 +1102,14 @@ async function setPanelOpen(open: boolean) {
 /** Gives the keyboard back to the window the user was in, and makes the island unfocusable again. */
 async function releaseFocus() {
   if (!island || island.isDestroyed()) return;
-  const hadFocus = island.isFocused();
-  if (hadFocus && previousForeground && helper?.status === 'running') {
-    await helper.request('activate', { handle: previousForeground }, 2000).catch(() => false);
-  }
+  // Making the island unfocusable sends Windows to the desktop, even when another app had the keyboard. So that comes
+  // first, and the app the user was in is put back in front after it.
+  const helping = helper?.status === 'running' ? helper : null;
+  const back = island.isFocused() ? previousForeground : Number(await helping?.request<number>('foreground-window', {}, 1000).catch(() => 0)) || 0;
   if (island.isDestroyed() || panelOpen || typing) return;
   island.setFocusable(false);
   if (island.isFocused()) island.blur();
+  if (back) await helping?.request('activate', { handle: back }, 2000).catch(() => false);
 }
 
 /**
@@ -1139,7 +1159,7 @@ function openSettings(section?: string) {
     autoHideMenuBar: true,
     show: !testMode,
     icon: nativeImage.createFromBitmap(toBGRA(drawMark(64, { tile: true, pill: [94, 240, 196, 255] })), { width: 64, height: 64 }),
-    webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   settingsWin.setMenu(null);
   lockDown(settingsWin.webContents);
@@ -1161,12 +1181,26 @@ function licenseLabel() {
   return 'Trial ended';
 }
 
+/** A newer version's number once the daily check has found one. */
+let newVersion: string | null = null;
+
+/** Installed copies only: a copy run from the code is updated with git. */
+async function checkForUpdate() {
+  if (!app.isPackaged || testMode) return;
+  const found = await findUpdate(config.updates.latestUrl, app.getVersion());
+  if (!found || found === newVersion) return;
+  newVersion = found;
+  refreshTray();
+  showBanner({ kind: 'info', title: `${config.appName} ${found} is out`, text: 'Click to see what is new' }, 10_000, () => void shell.openExternal(config.updates.pageUrl));
+}
+
 function refreshTray() {
   if (!tray) return;
   const claude = state.agents.claude.connected;
   const items: Electron.MenuItemConstructorOptions[] = [
     { label: `${config.appName} ${app.getVersion()}`, enabled: false },
     { label: licenseLabel(), enabled: false },
+    ...(newVersion ? [{ label: `Version ${newVersion} is out…`, click: () => void shell.openExternal(config.updates.pageUrl) }] : []),
     { type: 'separator' },
     { label: 'Settings…', click: () => openSettings() },
     ...(Date.now() < asideUntil
@@ -1353,12 +1387,24 @@ function saveGroqKey(key: string): string | null {
   return null;
 }
 
+/** Whether two paths are one folder: TEMP is often the short form (C:\Users\LONGNA~1\...) while the helper gives the long one. */
+function sameFolder(a: string, b: string): boolean {
+  try {
+    return fs.realpathSync.native(a).toLowerCase() === fs.realpathSync.native(b).toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 /** A recording from the helper: send it to Whisper, type what comes back, and delete the file. */
 async function writeOut(file: string) {
   // Only the helper's own files in the temp folder.
-  const dir = path.resolve(os.tmpdir());
   const full = path.resolve(file);
-  if (path.dirname(full) !== dir || !/^helo-dictation-[0-9a-f]{32}\.wav$/.test(path.basename(full))) return;
+  if (!/^helo-dictation-[0-9a-f]{32}\.wav$/.test(path.basename(full)) || !sameFolder(path.dirname(full), os.tmpdir())) {
+    log('dictation (whisper): the recording is not in the temp folder');
+    push({ dictation: null });
+    return;
+  }
   const done = (next: DictationState | null) => {
     push({ dictation: next });
     if (next?.phase === 'error') {
@@ -2430,6 +2476,10 @@ let festiveLedge: Ledge | null = null;
 /** A fullscreen app or game is in front on the island's display (whatever the island itself does about it). */
 let festiveFullscreen = false;
 let screenLocked = false;
+let asleep = false;
+/** Nobody has touched the PC for a while: the overlay stops drawing until they do. */
+let festiveAway = false;
+const AWAY_IDLE_S = 600;
 let festiveIdle = false;
 let festiveShown = false;
 let lastFestiveScene = '';
@@ -2530,10 +2580,10 @@ function placeFestive() {
   sendFestiveScene();
 }
 
-/** Shows and runs the overlay, or hides and stops it: off while the screen is locked or a fullscreen app is in front. */
+/** Shows and runs the overlay, or hides and stops it: off while the screen is locked, a fullscreen app is in front or nobody is there. */
 function applyFestiveRun(force = false) {
   if (!festiveWin || festiveWin.isDestroyed() || !festiveReady) return;
-  const run = !screenLocked && !festiveFullscreen;
+  const run = !screenLocked && !asleep && !festiveAway && !festiveFullscreen;
   if (run === festiveShown && !force) return;
   festiveShown = run;
   sendFestive({ type: 'run', on: run });
@@ -2607,6 +2657,11 @@ function festiveTick(now: number, ticks: number) {
     showBanner({ kind: 'festive', title: 'Festive update', text: 'Tap to try!' }, 15_000, openWinterTab);
   }
   if (!festiveReady || !festiveWin) return;
+  const away = powerMonitor.getSystemIdleTime() >= AWAY_IDLE_S;
+  if (away !== festiveAway) {
+    festiveAway = away;
+    applyFestiveRun();
+  }
   // The display changed size or scale (or the taskbar moved): cover it again and send the new edges.
   const d = targetDisplay();
   const wb = festiveWin.getBounds();
@@ -2757,6 +2812,7 @@ app.whenReady().then(async () => {
     log(`helper ${s}`);
     push({ helper: s });
     if (s === 'running') refreshDisplays();
+    else if (state.dictation) push({ dictation: null }); // nobody is listening any more
   });
   syncHelperFeatures();
 
@@ -2814,6 +2870,8 @@ app.whenReady().then(async () => {
     if (ticks % 60 === 0 && history?.prune()) push({ clipboard: history.list() });
     // Half a minute after start, then every ten minutes.
     if (ticks % 600 === 30) void checkDisk(now);
+    // Two minutes after start, then once a day.
+    if (ticks % 86_400 === 120) void checkForUpdate();
     void pollForeground();
     festiveTick(now, ticks);
     if (ticks % 900 === 0) refreshCalendar().catch(() => {});
@@ -2833,8 +2891,8 @@ app.whenReady().then(async () => {
   // The overlay stops drawing while the screen is locked or the PC sleeps.
   powerMonitor.on('lock-screen', () => { screenLocked = true; applyFestiveRun(); });
   powerMonitor.on('unlock-screen', () => { screenLocked = false; applyFestiveRun(); });
-  powerMonitor.on('suspend', () => { screenLocked = true; applyFestiveRun(); });
-  powerMonitor.on('resume', () => { screenLocked = false; applyFestiveRun(); });
+  powerMonitor.on('suspend', () => { asleep = true; applyFestiveRun(); });
+  powerMonitor.on('resume', () => { asleep = false; applyFestiveRun(); });
   applySettings(null);
   loadShelfIcons();
   // The app was started by a link: run it once the island is up.

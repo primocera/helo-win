@@ -222,7 +222,7 @@ function General({ info, update, setInfo }: { info: SettingsInfo; update: (p: Pa
             ))}
           </div>
         </Row>
-        <Row label="Lock position" hint={d.position ? 'You moved the island. Pick a screen edge above to put it back.' : 'Unlocked, you can drag the island anywhere. The lock is also in the panel\'s top row.'}>
+        <Row label="Lock position" hint={d.position ? 'You moved the island. Pick a screen edge above to put it back.' : 'Unlocked, you can drag the island along the top or bottom edge. The lock is also in the panel\'s top row.'}>
           <Switch label="Lock position" on={d.locked} onChange={(v) => update({ display: { locked: v } })} />
         </Row>
         <Row label="Accent colour" hint="The colour of the playing bars, the timer and other highlights.">

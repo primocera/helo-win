@@ -125,7 +125,7 @@ test('bridge: the pairing code goes only to an extension, and only while Setting
     onWebSeen: () => { seen++; },
   });
   const port = await bridge.listen(0);
-  const ask = (origin?: string) => fetch(`http://127.0.0.1:${port}/helo/pair`, { headers: origin ? { Origin: origin } : {} });
+  const ask = (origin?: string) => fetch(`http://127.0.0.1:${port}/helo/pair`, { method: 'POST', headers: origin ? { Origin: origin } : {} });
   try {
     const ext = 'chrome-extension://' + 'abcdefghijklmnopabcdefghijklmnop';
     const res = await ask(ext);
@@ -144,7 +144,7 @@ test('bridge: the pairing code goes only to an extension, and only while Setting
 });
 
 test('webchat: Chrome is found per machine or per user', () => {
-  const env = { ProgramFiles: 'C:\PF', 'ProgramFiles(x86)': 'C:\PF86', LOCALAPPDATA: 'C:\U\AppData\Local' };
-  expect(chromePath(env, (p) => p.startsWith('C:\U'))).toBe('C:\U\AppData\Local\Google\Chrome\Application\chrome.exe');
+  const env = { ProgramFiles: 'C:\\PF', 'ProgramFiles(x86)': 'C:\\PF86', LOCALAPPDATA: 'C:\\U\\AppData\\Local' };
+  expect(chromePath(env, (p) => p.startsWith('C:\\U'))).toBe(String.raw`C:\U\AppData\Local\Google\Chrome\Application\chrome.exe`);
   expect(chromePath(env, () => false)).toBeNull();
 });

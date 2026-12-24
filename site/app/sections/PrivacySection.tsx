@@ -3,6 +3,8 @@
 // - lyrics: app/src/main/lyrics.ts (lrclib.net, title, artist, album and length; off by default in settings.ts)
 // - calendar: app/src/main/calendar.ts (the address you paste, every 15 minutes from the tick in index.ts)
 // - the agent bridge: app/src/main/bridge.ts (127.0.0.1 only)
+// - dictation with Whisper: app/src/main/groq.ts (api.groq.com, only with the user's own key; off by default)
+// - new-version check: app/src/main/update.ts (latest.json on this site, once a day)
 // The main process makes no other network requests.
 import { product } from "@/lib/product";
 import shared from "./shared.module.css";
@@ -52,8 +54,9 @@ export default function PrivacySection() {
             <p className={shared.pointText}>
               Your license key goes to the store when you activate it, and again at start once a week has passed.
               Synced lyrics are off until you turn them on; then each song&apos;s title and artist, with album and
-              length when known, go to lrclib.net. A calendar address you paste is fetched every 15 minutes. {product.name}{" "}
-              sends nothing else.
+              length when known, go to lrclib.net. A calendar address you paste is fetched every 15 minutes. If
+              you choose Whisper for dictation, with your own Groq key, what you dictate goes to Groq. Once a day{" "}
+              {product.name} looks on this website for a newer version. It sends nothing else.
             </p>
           </li>
         </ul>

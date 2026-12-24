@@ -60,8 +60,8 @@ Finding IDs (S1, R2, ...) point to `audit/`. Tick a box when the item is built a
 - [x] Uninstall removes the hooks and asks about the data folder (B2, R4)
 - [x] Clipboard history: expiry, pause switch, encrypted on disk (S12)
 - [x] Licence file protected with `safeStorage`; timeouts on licence calls (S10, S11)
-- [ ] Packaged build fails when store IDs are unset (R1)
-- [ ] Auto-update or a new-version check (R3)
+- [x] Packaged build fails when store IDs are unset (R1): `npm run dist` runs `scripts/check-store.mts`; `npm run dist:test` builds one to try without the shop
+- [x] A new-version check (R3): once a day, reads `site/public/latest.json`. After a release, raise the version there; it never installs anything itself
 - [x] Rebuild the installer (`app/dist/Helo-Setup-0.1.0.exe`, rebuilt at the end of the fourth session on 2026-11-16, unsigned)
 - [ ] A visible status line in Claude Code when the app is not running (B2, second half)
 - [ ] Move clipboard encryption to `safeStorage`'s async calls (Electron 45 marks the ones used as deprecated; they still work)
@@ -96,7 +96,7 @@ Finding IDs (S1, R2, ...) point to `audit/`. Tick a box when the item is built a
 ## Site
 
 - [x] Privacy page
-- [ ] Terms page (waits on "Needs you")
+- [ ] Terms page: drafted, hidden (404) until the four `legal` values in `site/lib/product.ts` are filled in
 - [x] Footer with links
 - [x] `robots.txt`, `sitemap.xml`, share image and social tags
 - [ ] Download button for the trial (waits on hosting)

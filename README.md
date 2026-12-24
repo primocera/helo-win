@@ -16,7 +16,8 @@ placeholder names kept in `src/shared/brand.ts`.
     npm run dev      # development mode with hot reload
     npm test         # unit tests (vitest)
     npm run typecheck
-    npm run dist     # Windows installer (NSIS, unsigned) into dist/
+    npm run dist     # Windows installer (NSIS, unsigned) into dist/; stops while the shop is not set up
+    npm run dist:test  # the same, to try it before the shop exists
 
 Two test modes run with a temporary data folder and temporary agent config
 files (they never touch `~/.claude` or `~/.codex`):

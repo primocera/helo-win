@@ -14,8 +14,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "icon": "node scripts/make-icon.mts",
     "smoke": "electron-vite build && electron . --smoke=smoke-shots",
-    "dist": "electron-vite build && electron-builder --win nsis",
-    "dist:mac": "electron-vite build && electron-builder --mac dmg"
+    "dist": "node scripts/check-store.mts && electron-vite build && electron-builder --win nsis",
+    "dist:test": "electron-vite build && electron-builder --win nsis --config.win.artifactName=Helo-Setup-${version}-test.${ext}",
+    "dist:mac": "node scripts/check-store.mts && electron-vite build && electron-builder --mac dmg"
   },
   "dependencies": {
     "ical.js": "^2.2.1",

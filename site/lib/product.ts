@@ -18,13 +18,24 @@ export const product = {
   scheme: "helo",
   // Where the site is served. Used for the sitemap and the share image; change it when the real domain is set.
   siteUrl: "https://helo-win.vercel.app",
-  // How many features have their own on/off switch in Settings: the keys of DEFAULT_FEATURES in
+  // How many features have their own on/off switch in Settings all year: the keys of DEFAULT_FEATURES in
   // app/src/main/settings.ts (agents, map, usage, mascot, media, lyrics, timer, clipboard, notes, shelf, keepAwake,
-  // battery, privacy, hud, displays, calendar, converter, downloads, steam, watchApp, notifications, disk, dictation). Recount when that list changes.
+  // battery, privacy, hud, displays, calendar, converter, downloads, steam, watchApp, notifications, disk, dictation), without
+  // `winter`, whose switch only shows from 1 December to 6 January. Recount when that list changes.
   featureSwitches: 23,
   // The version in app/package.json.
   version: "0.1",
 };
+
+// What the terms page needs and only the seller can decide. While any of these is null, /terms answers 404 and has no
+// footer link or sitemap entry. Write refundRule and governingLaw as full sentences: they are shown as they are.
+export const legal: { sellerName: string | null; supportEmail: string | null; refundRule: string | null; governingLaw: string | null } = {
+  sellerName: null,
+  supportEmail: null,
+  refundRule: null,
+  governingLaw: null,
+};
+export const legalReady = Object.values(legal).every(Boolean);
 
 // The inputs the island offers on a monitor that reports its input over DDC/CI (DDC_INPUTS in app/src/main/winhelper.ts).
 export const monitorInputs = ["DP 1", "DP 2", "HDMI 1", "HDMI 2", "USB-C"];
@@ -45,7 +56,7 @@ export const headline: Feature[] = [
   },
   {
     title: "Know the moment it's done",
-    text: "A banner when your agent finishes or needs an answer, for Claude Code, Codex CLI, Gemini CLI and Cursor, and a soft sound when it needs you. Click it to go to the terminal or editor that session is in. The same for browser downloads and Steam games, and for an app you ask it to watch.",
+    text: "A banner when your agent finishes, for Claude Code, Codex CLI, Gemini CLI and Cursor. All but Cursor also show when they need you, with a soft sound. Click it to go to the terminal or editor that session is in. The same for browser downloads and Steam games, and for an app you ask it to watch.",
     shipped: true,
   },
   {
@@ -56,19 +67,19 @@ export const headline: Feature[] = [
 ];
 
 export const utilities: Feature[] = [
-  { title: "Answer your agents", text: "Allow, Deny or Always allow, pick an answer or type your own, approve a plan. Claude Code and Codex.", shipped: true },
+  { title: "Answer your agents", text: "Claude Code: Allow, Deny or Always allow, pick an answer or type your own, approve a plan. Codex: Allow or Deny.", shipped: true },
   { title: "See the change first", text: "Edit and Write cards show the file, with removed lines in red and added ones in green.", shipped: true },
-  { title: "Know when it's done", text: "A banner names the project, how long it worked and the lines changed. A long answer opens out of the line to read.", shipped: true },
+  { title: "Know when it's done", text: "A banner names the project, how long it worked and, for Claude Code, the lines changed. A long answer opens out of the line to read.", shipped: true },
   { title: "Throw the line", text: "Flick the line and it flies across as Blink, then sticks to the top or bottom of your screen.", shipped: true },
   { title: "Festive update", text: "From 1 December to 6 January, snow settles on the taskbar and the window in front, and Blink's bulldozer clears it every evening.", shipped: true },
   { title: "Two usage rings", text: "Your Claude 5-hour and weekly limits, and Codex's, in the Agents tab.", shipped: true },
   { title: "Four agents", text: "Claude Code and Codex ask in the island; Gemini CLI and Cursor show working and finished.", shipped: true },
-  { title: "Claude on the web", text: "Blink thinks while Claude or ChatGPT answers in Chrome or Edge, and a banner says when it's done.", shipped: true },
+  { title: "Claude on the web", text: "With the browser extension, Blink thinks while Claude or ChatGPT answers in Chrome or Edge. A banner says when it's done if you are looking elsewhere.", shipped: true },
   { title: "Yes or no from the keyboard", text: "Alt+Shift+Y allows and Alt+Shift+N denies, from any app, while a request waits.", shipped: true },
   { title: "A live work map", text: "The files, commands and sites your agent is touching, as it works. It never leaves your PC.", shipped: true },
-  { title: "Dictation", text: "Hold Right Ctrl and talk, and the words land where your cursor is.", shipped: true },
+  { title: "Dictation", text: "Hold Right Ctrl and talk, and the words land where your cursor is. Off until you turn it on.", shipped: true },
   { title: "Out of the way", text: "When a window reaches under it, it shrinks to a line and your clicks go through.", shipped: true },
-  { title: "Notifications", text: "Other apps' notifications in the island, with a switch for each app. Click one to open it.", shipped: true },
+  { title: "Notifications", text: "Other apps' notifications in the island, with a switch for each app. Click one to open its app.", shipped: true },
   { title: "A smarter clipboard", text: "Search, pins and a pause, and the history is encrypted on your PC.", shipped: true },
   { title: "File shelf", text: "Park files on the island and drag them out. Saved screenshots land there too.", shipped: true },
   { title: "Convert files", text: "Images to PNG, JPG or WebP, and Markdown, Word, HTML or text to HTML or PDF, from the shelf.", shipped: true },
@@ -95,11 +106,11 @@ export const faq: { q: string; a: string }[] = [
   },
   {
     q: "What data leaves my PC?",
-    a: `There is no account. Your license key is checked with the store when you activate it, and again when ${product.name} starts if the last check is a week old. If you turn on synced lyrics (they are off at first), the song's title and artist, and its album and length when known, go to lrclib.net. If you add a calendar, ${product.name} fetches the address you gave it, every 15 minutes. Notes, clipboard history, files on the shelf and settings stay on your PC. Other apps' notifications are shown and not saved.`,
+    a: `There is no account. Your license key is checked with the store when you activate it, with your PC's name, again when ${product.name} starts if the last check is a week old, and when you deactivate it. If you turn on synced lyrics (they are off at first), the song's title and artist, and its album and length when known, go to lrclib.net. If you add a calendar, ${product.name} fetches the address you gave it, at start and every 15 minutes. If you choose Whisper for dictation and add your own Groq key, what you dictate is sent to Groq to be written out. Once a day ${product.name} reads a small file on this website to see if a newer version is out. Notes, clipboard history, files on the shelf and settings stay on your PC. Other apps' notifications are shown and not saved.`,
   },
   {
     q: "Which coding agents does it work with?",
-    a: `Four. With Claude Code you can allow or deny a request, answer its questions and approve or reject its plans from the island. With Codex CLI you can allow or deny. Gemini CLI and Cursor are watch only: ${product.name} shows when they are working, need you or have finished, because neither offers a way for another app to answer their prompts.`,
+    a: `Four. With Claude Code you can allow or deny a request, answer its questions and approve or reject its plans from the island. With Codex CLI you can allow or deny. Gemini CLI and Cursor are watch only: ${product.name} shows when they are working or have finished, and when Gemini CLI needs you, because neither offers a way for another app to answer their prompts.`,
   },
   {
     q: "Do I need Claude Code or another agent to use it?",
@@ -111,11 +122,11 @@ export const faq: { q: string; a: string }[] = [
   },
   {
     q: "Where on the screen does it sit?",
-    a: `At the top or the bottom of the display you choose, or anywhere you drag it.`,
+    a: `At the top or the bottom of the display you choose, anywhere along that edge. Drag it or throw it to move it.`,
   },
   {
     q: "Won't it cover my browser tabs?",
-    a: `No. When the window you are working in reaches under the island, ${product.name} shrinks to a thin line at the edge and lets your clicks through to the tabs or title bar below. The line is black, or your accent colour while an agent works. It comes back at full size for a banner or a request, and resting the pointer on the line for half a second opens the panel. Settings, General, "Shrink to a line over windows" turns this off.`,
+    a: `No. When the window you are working in reaches under the island, ${product.name} shrinks to a thin line at the edge and lets your clicks through to the tabs or title bar below. The line is pink, or your accent colour while an agent works. It comes back at full size for a banner or a request, and resting the pointer on the line for about a second opens the panel. Settings, General, "Shrink to a line over windows" turns this off.`,
   },
   {
     q: "Which languages is it in?",
@@ -137,7 +148,8 @@ export const specs: { name: string; lines: string[] }[] = [
     lines: [
       "Claude Code: allow, deny or always allow; answer questions; approve or reject plans",
       "Codex CLI: allow or deny",
-      "Gemini CLI and Cursor: working, needs you, finished",
+      "Gemini CLI: working, needs you, finished",
+      "Cursor: working, finished",
       // agents.ts parseUsage (Claude Code status line); codex-usage.ts (Codex session files)
       "Usage rings for Claude Code and Codex CLI",
       // sound.ts; settings.sound
@@ -187,7 +199,7 @@ export const specs: { name: string; lines: string[] }[] = [
     name: "Placement",
     // settings.ts display
     // windowUnder in app/src/shared/face.ts; settings.display.tuck
-    lines: ["Top or bottom edge, or dragged anywhere", "Any display", "A thin line while a window is under it", "Hides in fullscreen"],
+    lines: ["Top or bottom edge, anywhere along it", "Any display", "A thin line while a window is under it", "Hides in fullscreen"],
   },
   {
     name: "Network",
@@ -217,13 +229,15 @@ export const changelog: { version: string; date: string | null; summary: string;
           "Allow, deny or always allow a request from Claude Code, and allow or deny one from Codex CLI, with a click or with Alt+Shift+Y and Alt+Shift+N.",
           "Answer Claude Code's questions by picking or typing, and approve a plan or send it back with feedback.",
           "Edits show the lines they add and remove before you allow them.",
-          "A banner when an agent finishes, with how long it took and how many lines changed. Also for Gemini CLI and Cursor.",
+          "A banner when an agent finishes, with how long it took, and for Claude Code how many lines changed. Also for Codex CLI, Gemini CLI and Cursor.",
+          "A long answer grows out of the line into a small window, so you can read the start of it, up to a short paragraph.",
           "\"Needs your answer\" stays until you answer, even when another banner passes over it.",
           "Click a banner to go to the terminal or editor the session is in.",
           "The Agents tab shows the file a Claude Code session is editing, and a button that takes you to a session that waits.",
           "A soft sound when an agent needs you, with its own volume. It can stay silent in fullscreen.",
           "The work map: a live drawing of the files, commands and subagents a Claude Code session is using.",
           "Usage rings for Claude Code and Codex CLI.",
+          `Claude and ChatGPT in Chrome or Edge, with a browser extension: ${product.mascot} thinks while an answer is written, and a banner says when it is done if you are looking elsewhere. The extension connects by itself, with no code to copy.`,
         ],
       },
       {
@@ -231,6 +245,9 @@ export const changelog: { version: string; date: string | null; summary: string;
         items: [
           `${product.mascot}, a face that follows your pointer and shows what your agents are doing. It sits beside the island, or joined to it as one piece.`,
           "Out of the way: while the window in front reaches under the island, it is a thin line that clicks pass through, in your accent colour while an agent works.",
+          `Throw the line: pull it off the edge and let go, and it flies as ${product.mascot} and sticks to the top or bottom of the screen. You can catch it in flight.`,
+          "Dictation, off until you turn it on: hold Right Ctrl, Right Shift or Right Alt and talk, and the words are typed where your cursor is. It uses Windows' own speech recognition, or Whisper with your own Groq key.",
+          `Festive update, from 1 December to 6 January: snow settles on the taskbar and the window in front, and ${product.mascot}'s bulldozer clears it in the evening. There is a snowman, a yeti and a sleigh too, and a switch to turn it all off.`,
           "Right-click the island for Settings, Hide and Quit, or to have it step aside for a minute.",
           "Music controls with artwork, shuffle and repeat, the song's title beside the closed island, and synced lyrics if you turn them on.",
           "Notifications from other apps, with a switch for each app. Click one to open the app.",
@@ -248,6 +265,7 @@ export const changelog: { version: string; date: string | null; summary: string;
         items: [
           "Clipboard history and the license are encrypted on disk. Clipboard history forgets copies after a day unless you pin them.",
           "Uninstalling removes the hooks from your agents' settings and asks whether to keep your data.",
+          "A banner when a newer version is out. It opens this page and installs nothing by itself.",
           "\"Copy diagnostics\" in Settings, for when something does not work.",
         ],
       },

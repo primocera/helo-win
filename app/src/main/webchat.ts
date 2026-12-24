@@ -1,5 +1,6 @@
 // Messages from the browser extension about Claude and ChatGPT on the web:
 // "an answer is being written" and "it has finished". No Electron imports.
+import path from 'node:path';
 import { clip } from './format';
 import type { Banner, SessionSource } from '../shared/types';
 
@@ -70,7 +71,7 @@ export const PAIR_WINDOW_MS = 15 * 60_000;
 export function chromePath(env: Record<string, string | undefined>, exists: (p: string) => boolean): string | null {
   const roots = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter((r): r is string => Boolean(r));
   for (const root of roots) {
-    const file = `${root}\Google\Chrome\Application\chrome.exe`;
+    const file = path.win32.join(root, 'Google', 'Chrome', 'Application', 'chrome.exe');
     if (exists(file)) return file;
   }
   return null;

@@ -23,7 +23,8 @@ async function autoPair(force = false) {
   lastPairTry = now;
   for (const port of PORTS) {
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/helo/pair`, { signal: AbortSignal.timeout(800) });
+      // POST, because browsers leave the Origin off a GET, and Helo checks the Origin.
+      const res = await fetch(`http://127.0.0.1:${port}/helo/pair`, { method: 'POST', signal: AbortSignal.timeout(800) });
       if (!res.ok) continue;
       const { code } = await res.json();
       if (parsePairing(code)) {

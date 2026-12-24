@@ -649,6 +649,8 @@ namespace HeloHelper {
     static bool OtherDown(int held) {
       for (int vk = 0x08; vk <= 0xFE; vk++) {
         if (vk == held || vk == 0x10 || vk == 0x11 || vk == 0x12) continue;
+        // AltGr (Slovenian, German and other keyboards) presses left Ctrl by itself.
+        if (held == 0xA5 && vk == 0xA2) continue;
         if (Down(vk)) return true;
       }
       return false;

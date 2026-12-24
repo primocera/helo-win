@@ -16,6 +16,11 @@ export const config = {
     // The ID of the product's License Keys benefit, so keys for other products are refused.
     benefitId: null as string | null,
   },
+  // The new-version check (update.ts): the file it reads once a day and the page the tray item opens.
+  updates: {
+    latestUrl: 'https://helo-win.vercel.app/latest.json',
+    pageUrl: 'https://helo-win.vercel.app/changelog',
+  },
   // The browser extension's store pages. Until they are set, Settings shows the "Load unpacked" steps.
   extension: {
     edge: null as string | null, // https://microsoftedge.microsoft.com/addons/detail/<id>

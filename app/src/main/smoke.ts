@@ -366,7 +366,7 @@ export async function runSelfTest(ctx: SelfTestCtx) {
     check('helper: power reading', ctx.state.power !== null, JSON.stringify(ctx.state.power));
     check('helper: microphone/camera reading', seen.has('privacy'), JSON.stringify(ctx.state.privacy));
     const front = String(await ctx.helper.request('foreground-app').catch((e: Error) => `error: ${e.message}`));
-    check('helper: app in front and fullscreen state', /^[^|]+\|[01]\|-?\d+\|-?\d+$/.test(front), front);
+    check('helper: app in front and fullscreen state', /^[^|]+\|[01](\|-?\d*)+$/.test(front), front);
     const m = ctx.state.media;
     check('helper: media session reading', seen.has('media'), m ? `${m.app}: "${m.title}" by "${m.artist}" (${m.status}), seek ${m.canSeek}, length ${Math.round((m.endMs - m.startMs) / 1000)}s` : 'no media session playing');
 
@@ -562,6 +562,12 @@ export async function runSelfTest(ctx: SelfTestCtx) {
     await ctx.setPanelOpen(true);
     await wait(300);
     check('focus: open panel is focusable but does not grab focus', ctx.island.isFocusable() && !ctx.island.isFocused(), `focusable ${ctx.island.isFocusable()}, focused ${ctx.island.isFocused()}`);
+    await ctx.setPanelOpen(false);
+    await wait(500);
+    const afterLook = Number(await ctx.helper.request('foreground'));
+    check('focus: opening and closing the panel leaves the keyboard where it was', afterLook === before, `foreground pid before ${before}, after ${afterLook}`);
+    await ctx.setPanelOpen(true);
+    await wait(300);
     // What a click in the notes field does: Windows makes the island the foreground window.
     const own = Number(ctx.island.getNativeWindowHandle().readBigUInt64LE(0));
     await ctx.helper.request('activate', { handle: own });

@@ -1,7 +1,8 @@
 // The privacy page. Every statement here is what the app's code does today:
 // - license: app/src/main/license.ts        - lyrics: app/src/main/lyrics.ts
 // - calendar: app/src/main/calendar.ts      - agent bridge: app/src/main/bridge.ts (127.0.0.1 only)
-// - agent files: app/src/main/hooks-install.ts
+// - agent files: app/src/main/hooks-install.ts   - Whisper dictation: app/src/main/groq.ts
+// - browser extension: app/extension/content.js      - new-version check: app/src/main/update.ts
 // Change this page in the same commit as any change to what the app stores or sends.
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -21,7 +22,7 @@ export default function PrivacyPage() {
         ← {n}
       </Link>
       <h1 className={styles.title}>Privacy</h1>
-      <p className={styles.updated}>Last updated 16 November 2026. Applies to {n} 0.1.</p>
+      <p className={styles.updated}>Last updated 24 December 2026. Applies to {n} 0.1.</p>
 
       <p>
         {n} has no account and no sign-in. It does not collect usage data, and it has no analytics or crash reporting.
@@ -48,10 +49,10 @@ export default function PrivacyPage() {
         </li>
         <li>
           Claude and ChatGPT in the browser, if you add {n}&apos;s extension to Chrome or Edge. It tells {n} on your
-          PC when an answer starts and ends, with the chat&apos;s title. It reads nothing else from the conversation
-          and talks only to 127.0.0.1.
+          PC when an answer starts and ends, the chat&apos;s title and whether you are looking at that tab. It reads
+          nothing else from the conversation and talks only to 127.0.0.1.
         </li>
-        <li>The work map shows the names of files and tools. It does not keep file contents.</li>
+        <li>The work map shows the names of files, tools, commands and sites. It does not keep file contents.</li>
         <li>
           Codex&apos;s usage limits. Codex CLI writes them into its own session files on your PC, and {n} reads them
           from there for the usage rings. It looks only at those lines, not at the conversation, and keeps nothing.
@@ -61,13 +62,8 @@ export default function PrivacyPage() {
           once and does not save it. It remembers only the names of the apps, for the per-app switches.
         </li>
         <li>
-          Dictation, if you turn it on. While you hold the key, Windows&apos; own speech recognition listens on your PC
-          and {n} types the words where your cursor is. The sound and the words are not sent anywhere or kept.
-        </li>
-        <li>
-          If you choose Whisper for dictation and add your own Groq key, what you say while holding the key is recorded
-          and sent to Groq (api.groq.com) to be written out, under your Groq account. {n} deletes the recording right
-          after. Your key is kept on your PC, encrypted by Windows.
+          Dictation, if you turn it on. It uses Windows unless you choose Whisper (see below). While you hold the key,
+          Windows&apos; own speech recognition listens on your PC and {n} types the words where your cursor is. The sound and the words are not sent anywhere or kept.
         </li>
       </ul>
 
@@ -75,14 +71,26 @@ export default function PrivacyPage() {
       <ul>
         <li>
           <strong>License check.</strong> When you activate a key, {n} sends the key and your PC&apos;s name to
-          Polar, the store. It checks the key again when it starts, once a week has passed since the last check.
+          Polar, the store. It checks the key again when it starts, once a week has passed since the last check, and
+          tells Polar when you deactivate it on this PC.
         </li>
         <li>
           <strong>Lyrics, if you turn them on.</strong> They are off at first. When on, each song&apos;s title and
           artist, and its album and length when known, go to lrclib.net.
         </li>
         <li>
-          <strong>Calendar, if you add one.</strong> {n} fetches the calendar address you pasted, every 15 minutes.
+          <strong>Calendar, if you add one.</strong> {n} fetches the calendar address you pasted, when it starts and every
+          15 minutes.
+        </li>
+        <li>
+          <strong>Dictation with Whisper, if you choose it.</strong> If you add your own Groq key, what you say while
+          holding the dictation key is recorded and sent to Groq (api.groq.com) to be written out, under your Groq
+          account. {n} deletes the recording right after. Your Groq key is kept on your PC, encrypted by Windows.
+        </li>
+        <li>
+          <strong>New-version check.</strong> Shortly after it starts, and then once a day, {n} reads a small file from
+          this website to see if a newer version is out. It sends nothing about you or your PC, and it does not download
+          or install anything.
         </li>
       </ul>
       <p>{n} makes no other connections.</p>

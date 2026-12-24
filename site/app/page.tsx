@@ -1,7 +1,7 @@
 import Link from "next/link";
 import styles from "./page.module.css";
 import shared from "./sections/shared.module.css";
-import { faq, product } from "@/lib/product";
+import { faq, legalReady, product } from "@/lib/product";
 import HighlightsSection from "./sections/HighlightsSection";
 import NotificationsSection from "./sections/NotificationsSection";
 import DictationSection from "./sections/DictationSection";
@@ -153,6 +153,7 @@ export default function Home() {
           <a href="#questions">Questions</a>
           <Link href="/changelog">Changelog</Link>
           <Link href="/privacy">Privacy</Link>
+          {legalReady && <Link href="/terms">Terms</Link>}
         </nav>
         © {product.name}
       </footer>

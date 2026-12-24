@@ -98,7 +98,8 @@ export function createBridge({ token, onPermission, onEvent, onStatus, webToken,
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(HELLO_REPLY);
       return;
     }
-    if (req.method === 'GET' && route === PAIR_PATH) {
+    // POST, because browsers leave the Origin off an extension's GET.
+    if (req.method === 'POST' && route === PAIR_PATH) {
       const code = isExtensionOrigin(req.headers.origin) && webToken ? webPairCode?.() : null;
       if (!code) {
         res.writeHead(403).end();
